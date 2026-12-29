@@ -1,0 +1,494 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Clock, RotateCcw, Sparkles, Flag, Zap } from "lucide-react";
+import GameShell from "@/components/GameShell";
+import MatchmakingModal from "@/components/MatchmakingModal";
+import PlayingCard from "@/components/PlayingCard";
+import { useWallet } from "@/context/WalletContext";
+import { createDeck, shuffleDeck, SUIT_SYMBOLS } from "@/lib/cardEngine";
+import { soundFX } from "@/lib/soundEngine";
+
+const SOL_VAL = {
+  A: 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8,
+  "9": 9, "10": 10, J: 11, Q: 12, K: 13,
+};
+
+const MATCH_SECONDS = 180;
+
+function dealSolitaireState() {
+  const deck = shuffleDeck(createDeck(Date.now()));
+  const tableau = [];
+  let cursor = 0;
+  for (let col = 0; col < 7; col++) {
+    const pile = [];
+    for (let row = 0; row <= col; row++) {
+      pile.push({ ...deck[cursor++], faceUp: row === col });
+    }
+    tableau.push(pile);
+  }
+  const stock = deck.slice(cursor).map((c) => ({ ...c, faceUp: false }));
+  return {
+    tableau,
+    stock,
+    waste: [],
+    foundations: [[], [], [], []],
+  };
+}
+
+function canStackTableau(movingCard, targetPile) {
+  if (targetPile.length === 0) return SOL_VAL[movingCard.rank] === 13;
+  const top = targetPile[targetPile.length - 1];
+  if (!top.faceUp) return false;
+  return (
+    movingCard.color !== top.color &&
+    SOL_VAL[movingCard.rank] === SOL_VAL[top.rank] - 1
+  );
+}
+
+function canStackFoundation(card, fPile) {
+  if (fPile.length === 0) return SOL_VAL[card.rank] === 1;
+  const top = fPile[fPile.length - 1];
+  return card.suit === top.suit && SOL_VAL[card.rank] === SOL_VAL[top.rank] + 1;
+}
+
+export default function CubeSolitaireGame({ game }) {
+  const { playerName, deductCoins, recordMatch } = useWallet();
+
+  const [matching, setMatching] = useState(true);
+  const [rival, setRival] = useState(null);
+
+  const [board, setBoard] = useState({
+    tableau: [[], [], [], [], [], [], []],
+    stock: [],
+    waste: [],
+    foundations: [[], [], [], []],
+  });
+  const [history, setHistory] = useState([]);
+  const [selected, setSelected] = useState(null); // { source: 'waste'|'tableau', col?, index? }
+  const [score, setScore] = useState(0);
+  const [rivalScore, setRivalScore] = useState(0);
+  const [combo, setCombo] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(MATCH_SECONDS);
+  const [statusText, setStatusText] = useState("Matching Speed Solitaire rival...");
+  const [result, setResult] = useState(null);
+
+  const startRace = useCallback(
+    (opp) => {
+      deductCoins(game.entryCoins);
+      setRival(opp);
+      setBoard(dealSolitaireState());
+      setHistory([]);
+      setSelected(null);
+      setScore(0);
+      setRivalScore(0);
+      setCombo(0);
+      setTimeLeft(MATCH_SECONDS);
+      setResult(null);
+      setStatusText("Tap a card to select, tap again to Quick-Move, or tap destination!");
+      soundFX.cardDeal();
+    },
+    [deductCoins, game.entryCoins]
+  );
+
+  const handleMatched = useCallback(
+    (opps) => {
+      setMatching(false);
+      startRace(opps[0]);
+    },
+    [startRace]
+  );
+
+  const finishRace = useCallback(
+    (finalUserScore, finalRivalScore, reason) => {
+      if (result) return;
+      const userWon = finalUserScore >= finalRivalScore;
+      if (userWon) {
+        soundFX.winFanfare();
+        recordMatch({ won: true, coinDelta: game.prizeCoins });
+      } else {
+        soundFX.loseTone();
+        recordMatch({ won: false, coinDelta: 0 });
+      }
+      setResult({
+        won: userWon,
+        title: userWon ? "Cube Solitaire Winner!" : `${rival?.shortName} Finished Ahead`,
+        subtitle: `${reason} • ${finalUserScore} pts vs ${finalRivalScore} pts`,
+        coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
+        scoreboard: [
+          { name: playerName, score: `${finalUserScore} pts`, isUser: true },
+          { name: rival?.name || "Challenger", score: `${finalRivalScore} pts` },
+        ].sort((a, b) => parseInt(b.score, 10) - parseInt(a.score, 10)),
+      });
+    },
+    [result, rival, game.entryCoins, game.prizeCoins, playerName, recordMatch]
+  );
+
+  // Countdown + Live Rival Progress
+  useEffect(() => {
+    if (matching || result) return;
+    const timer = setInterval(() => {
+      setTimeLeft((t) => (t <= 1 ? 0 : t - 1));
+      if (Math.random() < 0.34) {
+        setRivalScore((rs) => rs + (Math.random() > 0.6 ? 120 : 40));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [matching, result]);
+
+  useEffect(() => {
+    if (!matching && !result && timeLeft === 0) {
+      finishRace(score, rivalScore, "Time's Up!");
+    }
+  }, [timeLeft, matching, result, score, rivalScore, finishRace]);
+
+  const foundationCount = useMemo(
+    () => board.foundations.reduce((sum, f) => sum + f.length, 0),
+    [board.foundations]
+  );
+
+  // Check Full Clear
+  useEffect(() => {
+    if (!matching && !result && foundationCount === 52) {
+      const timeBonus = timeLeft * 12;
+      finishRace(score + timeBonus, rivalScore, `All 4 Foundations Cleared! (+${timeBonus} Time Bonus)`);
+    }
+  }, [foundationCount, matching, result, score, rivalScore, timeLeft, finishRace]);
+
+  const commitState = (nextBoard, scoreDelta = 0, resetCombo = false) => {
+    setHistory((prev) => [...prev.slice(-15), { board, score, combo }]);
+    setBoard(nextBoard);
+    if (scoreDelta > 0) setScore((s) => s + scoreDelta);
+    setCombo((c) => (resetCombo ? 0 : scoreDelta >= 100 ? c + 1 : c));
+    setSelected(null);
+  };
+
+  const handleUndo = () => {
+    if (history.length === 0 || result) return;
+    const last = history[history.length - 1];
+    setBoard(last.board);
+    setScore(Math.max(0, last.score - 10));
+    setCombo(0);
+    setHistory((prev) => prev.slice(0, -1));
+    setSelected(null);
+    soundFX.cardSnap();
+  };
+
+  // Draw from Stock or Recycle Waste
+  const handleStockClick = () => {
+    if (result) return;
+    setSelected(null);
+    if (board.stock.length > 0) {
+      const nextStock = [...board.stock];
+      const drawn = { ...nextStock.pop(), faceUp: true };
+      soundFX.cardSnap();
+      commitState(
+        { ...board, stock: nextStock, waste: [...board.waste, drawn] },
+        0,
+        true
+      );
+    } else if (board.waste.length > 0) {
+      const recycled = [...board.waste]
+        .reverse()
+        .map((c) => ({ ...c, faceUp: false }));
+      soundFX.cardDeal();
+      commitState({ ...board, stock: recycled, waste: [] }, 0, true);
+    }
+  };
+
+  // Try moving a card/stack to Foundation or Tableau
+  const tryMove = (sel, targetType, targetIdx) => {
+    const nextTableau = board.tableau.map((col) => [...col]);
+    const nextWaste = [...board.waste];
+    const nextFoundations = board.foundations.map((f) => [...f]);
+
+    let movingCards = [];
+    if (sel.source === "waste") {
+      if (nextWaste.length === 0) return false;
+      movingCards = [nextWaste[nextWaste.length - 1]];
+    } else if (sel.source === "tableau") {
+      const col = nextTableau[sel.col];
+      if (!col || sel.index >= col.length) return false;
+      movingCards = col.slice(sel.index);
+    }
+    if (movingCards.length === 0) return false;
+
+    let points = 0;
+
+    if (targetType === "foundation") {
+      if (movingCards.length !== 1) return false;
+      if (!canStackFoundation(movingCards[0], nextFoundations[targetIdx])) return false;
+      nextFoundations[targetIdx].push(movingCards[0]);
+      points = 100 + combo * 20;
+    } else if (targetType === "tableau") {
+      if (sel.source === "tableau" && sel.col === targetIdx) return false;
+      if (!canStackTableau(movingCards[0], nextTableau[targetIdx])) return false;
+      nextTableau[targetIdx].push(...movingCards);
+      points = sel.source === "waste" ? 35 : 15;
+    } else {
+      return false;
+    }
+
+    // Remove from source & flip newly exposed tableau card
+    if (sel.source === "waste") {
+      nextWaste.pop();
+    } else {
+      nextTableau[sel.col] = nextTableau[sel.col].slice(0, sel.index);
+      const rem = nextTableau[sel.col];
+      if (rem.length > 0 && !rem[rem.length - 1].faceUp) {
+        rem[rem.length - 1] = { ...rem[rem.length - 1], faceUp: true };
+        points += 30;
+      }
+    }
+
+    soundFX.cardSnap();
+    commitState(
+      {
+        ...board,
+        tableau: nextTableau,
+        waste: nextWaste,
+        foundations: nextFoundations,
+      },
+      points,
+      false
+    );
+    return true;
+  };
+
+  // Auto-Move helper (Foundation first, then non-empty Tableau, then empty Tableau)
+  const autoMoveSelection = (sel) => {
+    for (let f = 0; f < 4; f++) {
+      if (tryMove(sel, "foundation", f)) return true;
+    }
+    for (let c = 0; c < 7; c++) {
+      if (board.tableau[c].length > 0 && tryMove(sel, "tableau", c)) return true;
+    }
+    for (let c = 0; c < 7; c++) {
+      if (board.tableau[c].length === 0 && tryMove(sel, "tableau", c)) return true;
+    }
+    return false;
+  };
+
+  const handleWasteClick = () => {
+    if (board.waste.length === 0 || result) return;
+    if (selected?.source === "waste") {
+      if (!autoMoveSelection(selected)) setSelected(null);
+      return;
+    }
+    soundFX.cardSnap();
+    setSelected({ source: "waste" });
+  };
+
+  const handleTableauClick = (colIdx, cardIdx) => {
+    if (result) return;
+    const col = board.tableau[colIdx];
+
+    // Empty column click
+    if (col.length === 0) {
+      if (selected) tryMove(selected, "tableau", colIdx);
+      return;
+    }
+
+    const clickedCard = col[cardIdx];
+    if (!clickedCard?.faceUp) return;
+
+    // If same card tapped again -> Quick Auto-Move
+    if (
+      selected &&
+      selected.source === "tableau" &&
+      selected.col === colIdx &&
+      selected.index === cardIdx
+    ) {
+      if (!autoMoveSelection(selected)) setSelected(null);
+      return;
+    }
+
+    // If another selection exists, try placing onto this column
+    if (selected) {
+      if (tryMove(selected, "tableau", colIdx)) return;
+    }
+
+    soundFX.cardSnap();
+    setSelected({ source: "tableau", col: colIdx, index: cardIdx });
+  };
+
+  const handleFoundationClick = (fIdx) => {
+    if (!selected || result) return;
+    tryMove(selected, "foundation", fIdx);
+  };
+
+  const mins = Math.floor(timeLeft / 60);
+  const secs = String(timeLeft % 60).padStart(2, "0");
+  const topWaste = board.waste[board.waste.length - 1] || null;
+
+  return (
+    <GameShell
+      game={game}
+      statusText={statusText}
+      roundLabel={`${mins}:${secs} • ${foundationCount}/52`}
+      result={result}
+      onPlayAgain={() => setMatching(true)}
+    >
+      {matching && (
+        <MatchmakingModal
+          game={game}
+          opponentCount={1}
+          playerName={playerName}
+          onMatched={handleMatched}
+          onCancel={() => window.history.back()}
+        />
+      )}
+
+      <div className="flex-1 flex flex-col rounded-3xl gk-felt-blue p-2.5 sm:p-5 gap-3">
+        {/* Top Live Race HUD */}
+        <div className="grid grid-cols-3 gap-2 text-xs">
+          <div className="rounded-2xl bg-black/50 border border-amber-400/40 px-3 py-2 text-center">
+            <p className="text-[10px] font-bold text-amber-300">{playerName}</p>
+            <p className="text-lg font-mono font-black text-white">{score}</p>
+          </div>
+          <div className="rounded-2xl bg-black/50 border border-white/15 px-3 py-2 flex flex-col items-center justify-center">
+            <span className="inline-flex items-center gap-1 text-sm font-mono font-black text-emerald-300">
+              <Clock className="h-4 w-4" />
+              {mins}:{secs}
+            </span>
+            <span className="inline-flex items-center gap-1 text-[10px] text-amber-300">
+              <Zap className="h-3 w-3" /> Combo x{combo + 1}
+            </span>
+          </div>
+          <div className="rounded-2xl bg-black/50 border border-rose-400/40 px-3 py-2 text-center">
+            <p className="truncate text-[10px] font-bold text-rose-300">
+              {rival?.shortName || "Challenger"}
+            </p>
+            <p className="text-lg font-mono font-black text-white">{rivalScore}</p>
+          </div>
+        </div>
+
+        {/* Stock, Waste & 4 Foundations */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-black/25 rounded-2xl p-2.5 border border-white/10">
+          <div className="flex items-center gap-2.5">
+            {board.stock.length > 0 ? (
+              <PlayingCard faceDown size="sm" onClick={handleStockClick} />
+            ) : (
+              <button
+                onClick={handleStockClick}
+                className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-amber-400/50 bg-black/30 flex items-center justify-center text-amber-300 hover:bg-black/50"
+                title="Recycle Waste"
+              >
+                <RotateCcw className="h-5 w-5" />
+              </button>
+            )}
+
+            {topWaste ? (
+              <PlayingCard
+                card={topWaste}
+                size="sm"
+                selected={selected?.source === "waste"}
+                playable
+                onClick={handleWasteClick}
+              />
+            ) : (
+              <div className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-white/15" />
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5">
+            {board.foundations.map((fPile, fIdx) => {
+              const top = fPile[fPile.length - 1];
+              const symbols = ["♠", "♥", "♣", "♦"];
+              return top ? (
+                <PlayingCard
+                  key={fIdx}
+                  card={top}
+                  size="sm"
+                  onClick={() => handleFoundationClick(fIdx)}
+                />
+              ) : (
+                <button
+                  key={fIdx}
+                  onClick={() => handleFoundationClick(fIdx)}
+                  className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-emerald-400/40 bg-black/25 flex items-center justify-center text-lg text-white/30 hover:border-amber-400"
+                >
+                  {symbols[fIdx]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 7-Column Tableau */}
+        <div className="grid grid-cols-7 gap-1 sm:gap-2 flex-1 min-h-[260px] pt-1">
+          {board.tableau.map((col, colIdx) => (
+            <div
+              key={colIdx}
+              onClick={() => col.length === 0 && handleTableauClick(colIdx, 0)}
+              className="flex flex-col items-center min-h-[180px]"
+            >
+              {col.length === 0 ? (
+                <div className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-white/20 bg-black/15 flex items-center justify-center text-[10px] font-bold text-white/30 cursor-pointer hover:border-amber-400">
+                  K
+                </div>
+              ) : (
+                <div className="flex flex-col items-center">
+                  {col.map((card, cardIdx) => {
+                    const isSel =
+                      selected?.source === "tableau" &&
+                      selected.col === colIdx &&
+                      cardIdx >= selected.index;
+                    return (
+                      <div
+                        key={card.id}
+                        style={{ marginTop: cardIdx === 0 ? 0 : card.faceUp ? -46 : -54 }}
+                        className="relative"
+                      >
+                        <PlayingCard
+                          card={card}
+                          faceDown={!card.faceUp}
+                          size="sm"
+                          selected={isSel}
+                          playable={card.faceUp}
+                          onClick={
+                            card.faceUp
+                              ? (e) => {
+                                  e.stopPropagation();
+                                  handleTableauClick(colIdx, cardIdx);
+                                }
+                              : undefined
+                          }
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Bottom Utility Bar */}
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+          <button
+            onClick={handleUndo}
+            disabled={history.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-40 px-3.5 py-2 text-xs font-bold text-white"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Undo
+          </button>
+
+          <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-200">
+            <Sparkles className="h-3.5 w-3.5" />
+            Tip: Tap any card twice to auto-send to Foundation!
+          </span>
+
+          <button
+            onClick={() => finishRace(score, rivalScore, "Submitted Score Early")}
+            className="inline-flex items-center gap-1.5 rounded-xl gk-btn-gold px-4 py-2 text-xs font-black"
+          >
+            <Flag className="h-3.5 w-3.5" />
+            Submit Score
+          </button>
+        </div>
+      </div>
+    </GameShell>
+  );
+}
