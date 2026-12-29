@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Sparkles, Shuffle, HandMetal, CheckCircle2 } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  HandMetal,
+  Shuffle,
+  Sparkles,
+} from "lucide-react";
 import GameShell from "@/components/GameShell";
 import MatchmakingModal from "@/components/MatchmakingModal";
 import PlayingCard from "@/components/PlayingCard";
@@ -19,15 +26,14 @@ const GIN_RANK_ORDER = {
   "9": 9, "10": 10, J: 11, Q: 12, K: 13,
 };
 
-// Optimal Gin Rummy Meld & Deadwood Calculator (Sets + Same-Suit Runs)
+const TURN_SECONDS = 25;
+
 function analyzeGinHand(cards) {
   if (!cards || cards.length === 0) {
     return { meldedIds: new Set(), deadwood: 0, deadwoodCards: [] };
   }
 
   const candidateMelds = [];
-
-  // 1. Collect all valid Sets (3 or 4 of a kind)
   const byRank = {};
   cards.forEach((c) => {
     byRank[c.rank] = byRank[c.rank] || [];
@@ -43,7 +49,6 @@ function analyzeGinHand(cards) {
     }
   });
 
-  // 2. Collect all valid Runs (3+ consecutive same suit)
   const bySuit = { spades: [], hearts: [], diamonds: [], clubs: [] };
   cards.forEach((c) => bySuit[c.suit].push(c));
   Object.values(bySuit).forEach((suitCards) => {
@@ -66,7 +71,6 @@ function analyzeGinHand(cards) {
     }
   });
 
-  // 3. Backtrack to minimize deadwood
   const totalPts = cards.reduce((sum, c) => sum + GIN_VAL[c.rank], 0);
   let bestSaved = 0;
   let bestIds = new Set();
@@ -90,12 +94,10 @@ function analyzeGinHand(cards) {
   }
 
   search(0, new Set(), 0);
-
-  const deadwoodCards = cards.filter((c) => !bestIds.has(c.id));
   return {
     meldedIds: bestIds,
     deadwood: totalPts - bestSaved,
-    deadwoodCards,
+    deadwoodCards: cards.filter((c) => !bestIds.has(c.id)),
   };
 }
 
@@ -109,10 +111,11 @@ export default function GinRummyGame({ game }) {
   const [userHand, setUserHand] = useState([]);
   const [oppHand, setOppHand] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
-  const [sortMode, setSortMode] = useState("suit"); // suit | rank
-  const [turn, setTurn] = useState("USER"); // USER | OPP
-  const [phase, setPhase] = useState("DRAW"); // DRAW | DISCARD
-  const [showdown, setShowdown] = useState(false);
+  const [sortMode, setSortMode] = useState("suit");
+  const [turn, setTurn] = useState("USER");
+  const [phase, setPhase] = useState("DRAW");
+  const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
+  const [showdownData, setShowdownData] = useState(null);
   const [statusText, setStatusText] = useState("Matching 1v1 Gin Rummy...");
   const [result, setResult] = useState(null);
 
@@ -129,21 +132,18 @@ export default function GinRummyGame({ game }) {
     (opp) => {
       deductCoins(game.entryCoins);
       const deck = shuffleDeck(createDeck(Date.now()));
-      const u = sortHandBySuit(deck.splice(0, 10));
-      const o = sortHandBySuit(deck.splice(0, 10));
-      const open = deck.pop();
-
       setOpponent(opp);
-      setStock(deck);
-      setDiscardPile([open]);
-      setUserHand(u);
-      setOppHand(o);
+      setStock(deck.slice(21));
+      setDiscardPile([deck[20]]);
+      setUserHand(sortHandBySuit(deck.slice(0, 10)));
+      setOppHand(sortHandBySuit(deck.slice(10, 20)));
       setSelectedId(null);
       setTurn("USER");
       setPhase("DRAW");
-      setShowdown(false);
+      setTurnTimer(TURN_SECONDS);
+      setShowdownData(null);
       setResult(null);
-      setStatusText("Your turn: Draw from Stock or Discard Pile");
+      setStatusText("Your Turn: Draw from Stock or Discard Pile");
       soundFX.cardDeal();
     },
     [deductCoins, game.entryCoins]
@@ -160,9 +160,33 @@ export default function GinRummyGame({ game }) {
   const userAnalysis = useMemo(() => analyzeGinHand(userHand), [userHand]);
   const oppAnalysis = useMemo(() => analyzeGinHand(oppHand), [oppHand]);
 
-  const finishMatch = useCallback(
+  const openFinalResult = useCallback(
+    (sd) => {
+      if (!sd || result) return;
+      if (sd.userWon) {
+        soundFX.winFanfare();
+        recordMatch({ won: true, coinDelta: game.prizeCoins });
+      } else {
+        soundFX.loseTone();
+        recordMatch({ won: false, coinDelta: 0 });
+      }
+      setResult({
+        won: sd.userWon,
+        title: sd.headline,
+        subtitle: sd.detail,
+        coinDelta: sd.userWon ? game.prizeCoins : -game.entryCoins,
+        scoreboard: [
+          { name: playerName, score: `${sd.uDw} deadwood`, isUser: true },
+          { name: opponent?.name || "Challenger", score: `${sd.oDw} deadwood` },
+        ].sort((a, b) => parseInt(a.score, 10) - parseInt(b.score, 10)),
+      });
+    },
+    [result, opponent, game.entryCoins, game.prizeCoins, playerName, recordMatch]
+  );
+
+  // Trigger Live Table Showdown First (reveals opponent's melds & deadwood!)
+  const triggerShowdown = useCallback(
     (knocker, uCards, oCards) => {
-      setShowdown(true);
       const uEval = analyzeGinHand(uCards);
       const oEval = analyzeGinHand(oCards);
 
@@ -173,12 +197,12 @@ export default function GinRummyGame({ game }) {
       if (knocker === "USER") {
         if (uEval.deadwood === 0) {
           userWon = true;
-          headline = "GIN! Perfect Hand!";
-          detail = `0 deadwood (+25 Gin Bonus) vs ${opponent?.shortName}'s ${oEval.deadwood} pts.`;
+          headline = "GIN! Perfect Zero Deadwood!";
+          detail = `0 pts (+25 Gin Bonus) vs ${opponent?.shortName}'s ${oEval.deadwood} pts.`;
         } else if (uEval.deadwood < oEval.deadwood) {
           userWon = true;
-          headline = "Successful Knock!";
-          detail = `Your ${uEval.deadwood} deadwood beat ${opponent?.shortName}'s ${oEval.deadwood} pts.`;
+          headline = "Knock Successful!";
+          detail = `Your ${uEval.deadwood} pts beat ${opponent?.shortName}'s ${oEval.deadwood} pts.`;
         } else {
           userWon = false;
           headline = "Undercut!";
@@ -187,7 +211,7 @@ export default function GinRummyGame({ game }) {
       } else if (knocker === "OPP") {
         if (oEval.deadwood === 0) {
           userWon = false;
-          headline = `${opponent?.shortName} Scored GIN!`;
+          headline = `${opponent?.shortName} Called GIN!`;
           detail = `0 deadwood vs your ${uEval.deadwood} pts.`;
         } else if (oEval.deadwood < uEval.deadwood) {
           userWon = false;
@@ -196,102 +220,119 @@ export default function GinRummyGame({ game }) {
         } else {
           userWon = true;
           headline = "You Scored an Undercut!";
-          detail = `Your ${uEval.deadwood} pts beat ${opponent?.shortName}'s Knock of ${oEval.deadwood} pts!`;
+          detail = `Your ${uEval.deadwood} pts beat ${opponent?.shortName}'s Knock (${oEval.deadwood} pts)!`;
         }
       } else {
         userWon = uEval.deadwood <= oEval.deadwood;
-        headline = userWon ? "Deck Exhausted — You Win!" : "Deck Exhausted";
+        headline = userWon ? "Stock Exhausted — You Win!" : "Stock Exhausted";
         detail = `Lowest deadwood wins: You (${uEval.deadwood}) vs ${opponent?.shortName} (${oEval.deadwood}).`;
       }
 
-      if (userWon) {
-        soundFX.winFanfare();
-        recordMatch({ won: true, coinDelta: game.prizeCoins });
-      } else {
-        soundFX.loseTone();
-        recordMatch({ won: false, coinDelta: 0 });
-      }
+      if (userWon) soundFX.winFanfare();
+      else soundFX.chipClick();
 
-      setResult({
-        won: userWon,
-        title: headline,
-        subtitle: detail,
-        coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
-        scoreboard: [
-          { name: playerName, score: `${uEval.deadwood} deadwood`, isUser: true },
-          { name: opponent?.name || "Challenger", score: `${oEval.deadwood} deadwood` },
-        ].sort((a, b) => parseInt(a.score, 10) - parseInt(b.score, 10)),
+      setShowdownData({
+        userWon,
+        headline,
+        detail,
+        uDw: uEval.deadwood,
+        oDw: oEval.deadwood,
       });
+      setStatusText(`Showdown! ${headline} — Inspect both hands below.`);
     },
-    [opponent, game.entryCoins, game.prizeCoins, playerName, recordMatch]
+    [opponent]
   );
 
-  const handleUserDraw = (source) => {
-    if (turn !== "USER" || phase !== "DRAW" || result) return;
-    let card = null;
-    if (source === "stock") {
-      if (stock.length <= 2) {
-        finishMatch("DRAW", userHand, oppHand);
+  // Auto-open Result modal after 4s of Showdown reveal
+  useEffect(() => {
+    if (!showdownData || result) return;
+    const t = setTimeout(() => openFinalResult(showdownData), 4000);
+    return () => clearTimeout(t);
+  }, [showdownData, result, openFinalResult]);
+
+  const handleUserDraw = useCallback(
+    (source) => {
+      if (turn !== "USER" || phase !== "DRAW" || showdownData || result) return;
+      let card = null;
+      if (source === "stock") {
+        if (stock.length <= 2) {
+          triggerShowdown("DRAW", userHand, oppHand);
+          return;
+        }
+        const nextStock = [...stock];
+        card = nextStock.pop();
+        setStock(nextStock);
+      } else {
+        if (!discardPile.length) return;
+        const nextDiscard = [...discardPile];
+        card = nextDiscard.pop();
+        setDiscardPile(nextDiscard);
+      }
+      if (!card) return;
+      soundFX.cardSnap();
+      setUserHand((prev) => sortCards([...prev, card], sortMode));
+      setPhase("DISCARD");
+      setTurnTimer(TURN_SECONDS);
+      setStatusText("Select 1 card to Discard — or Knock/GIN when Deadwood ≤ 10!");
+    },
+    [turn, phase, showdownData, result, stock, discardPile, userHand, oppHand, sortCards, sortMode, triggerShowdown]
+  );
+
+  const handleUserDiscard = useCallback(
+    (isKnock = false, explicitId = null) => {
+      if (turn !== "USER" || phase !== "DISCARD" || showdownData || result) return;
+      const targetId = explicitId || selectedId;
+      const card = userHand.find((c) => c.id === targetId);
+      if (!card) return;
+      const nextHand = userHand.filter((c) => c.id !== targetId);
+
+      if (isKnock) {
+        const check = analyzeGinHand(nextHand);
+        if (check.deadwood > 10) {
+          setStatusText(`Deadwood is ${check.deadwood}. Must be 10 or less to Knock.`);
+          return;
+        }
+        setUserHand(nextHand);
+        setDiscardPile((prev) => [...prev, card]);
+        setSelectedId(null);
+        triggerShowdown("USER", nextHand, oppHand);
         return;
       }
-      const nextStock = [...stock];
-      card = nextStock.pop();
-      setStock(nextStock);
-    } else {
-      if (discardPile.length === 0) return;
-      const nextDiscard = [...discardPile];
-      card = nextDiscard.pop();
-      setDiscardPile(nextDiscard);
-    }
-    if (!card) return;
-    soundFX.cardSnap();
-    setUserHand((prev) => sortCards([...prev, card], sortMode));
-    setPhase("DISCARD");
-    setStatusText("Select 1 card to Discard (or Knock / Gin if ≤ 10 pts)");
-  };
 
-  const handleUserDiscard = (isKnock = false) => {
-    if (turn !== "USER" || phase !== "DISCARD" || !selectedId || result) return;
-    const card = userHand.find((c) => c.id === selectedId);
-    if (!card) return;
-    const nextHand = userHand.filter((c) => c.id !== selectedId);
-
-    if (isKnock) {
-      const check = analyzeGinHand(nextHand);
-      if (check.deadwood > 10) {
-        setStatusText(`Deadwood is ${check.deadwood}. Need 10 or less to Knock.`);
-        return;
-      }
+      soundFX.cardSnap();
       setUserHand(nextHand);
       setDiscardPile((prev) => [...prev, card]);
       setSelectedId(null);
-      finishMatch("USER", nextHand, oppHand);
-      return;
-    }
+      setTurn("OPP");
+      setPhase("DRAW");
+      setStatusText(`${opponent?.shortName} is playing...`);
+    },
+    [turn, phase, showdownData, result, selectedId, userHand, oppHand, opponent, triggerShowdown]
+  );
 
-    soundFX.cardSnap();
-    setUserHand(nextHand);
-    setDiscardPile((prev) => [...prev, card]);
-    setSelectedId(null);
-    setTurn("OPP");
-    setPhase("DRAW");
-    setStatusText(`${opponent?.shortName} is playing...`);
-  };
-
-  const toggleSort = () => {
-    const nextMode = sortMode === "suit" ? "rank" : "suit";
-    setSortMode(nextMode);
-    setUserHand((prev) => sortCards(prev, nextMode));
-    soundFX.cardDeal();
-  };
+  // User turn timer
+  useEffect(() => {
+    if (matching || result || showdownData || turn !== "USER") return;
+    const t = setInterval(() => {
+      setTurnTimer((prev) => {
+        if (prev <= 1) {
+          if (phase === "DRAW") handleUserDraw("stock");
+          else if (userHand.length > 0) handleUserDiscard(false, userHand[userHand.length - 1].id);
+          return TURN_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [matching, result, showdownData, turn, phase, userHand, handleUserDraw, handleUserDiscard]);
 
   // Opponent Turn Logic
   useEffect(() => {
-    if (matching || result || turn !== "OPP" || !opponent) return;
+    if (matching || result || showdownData || turn !== "OPP" || !opponent) return;
 
     const timer = setTimeout(() => {
       if (stock.length <= 2) {
-        finishMatch("DRAW", userHand, oppHand);
+        triggerShowdown("DRAW", userHand, oppHand);
         return;
       }
 
@@ -301,39 +342,34 @@ export default function GinRummyGame({ game }) {
       let nextDiscard = [...discardPile];
       let workingHand = [...oppHand];
 
-      // Check if taking discard improves deadwood significantly
-      let pickedDiscard = false;
+      let tookDiscard = false;
       if (topDiscard) {
         const testHand = [...oppHand, topDiscard];
-        let bestAfterTake = 999;
+        let bestAfter = 999;
         testHand.forEach((drop) => {
           if (drop.id === topDiscard.id) return;
           const ev = analyzeGinHand(testHand.filter((c) => c.id !== drop.id));
-          if (ev.deadwood < bestAfterTake) bestAfterTake = ev.deadwood;
+          if (ev.deadwood < bestAfter) bestAfter = ev.deadwood;
         });
-        if (bestAfterTake <= currEval.deadwood - 3) {
+        if (bestAfter <= currEval.deadwood - 3) {
           workingHand.push(nextDiscard.pop());
-          pickedDiscard = true;
+          tookDiscard = true;
         }
       }
 
-      if (!pickedDiscard) {
-        workingHand.push(nextStock.pop());
-      }
+      if (!tookDiscard) workingHand.push(nextStock.pop());
 
-      // Discard the card that leaves the lowest deadwood
       let bestDrop = workingHand[0];
       let lowestDw = 999;
       workingHand.forEach((c) => {
-        const rem = workingHand.filter((x) => x.id !== c.id);
-        const ev = analyzeGinHand(rem);
+        const ev = analyzeGinHand(workingHand.filter((x) => x.id !== c.id));
         if (ev.deadwood < lowestDw) {
           lowestDw = ev.deadwood;
           bestDrop = c;
         }
       });
 
-      const finalOppHand = workingHand.filter((c) => c.id !== bestDrop.id);
+      const finalOppHand = sortHandBySuit(workingHand.filter((c) => c.id !== bestDrop.id));
       nextDiscard.push(bestDrop);
 
       soundFX.cardSnap();
@@ -342,26 +378,27 @@ export default function GinRummyGame({ game }) {
       setOppHand(finalOppHand);
 
       if (lowestDw <= 8) {
-        finishMatch("OPP", userHand, finalOppHand);
+        triggerShowdown("OPP", userHand, finalOppHand);
         return;
       }
 
       setTurn("USER");
       setPhase("DRAW");
-      setStatusText("Your turn: Draw from Stock or Discard Pile");
+      setTurnTimer(TURN_SECONDS);
+      setStatusText("Your Turn: Draw from Stock or Discard Pile");
       soundFX.turnAlert();
-    }, 950);
+    }, 900);
 
     return () => clearTimeout(timer);
-  }, [matching, result, turn, opponent, stock, discardPile, oppHand, userHand, finishMatch]);
+  }, [matching, result, showdownData, turn, opponent, stock, discardPile, oppHand, userHand, triggerShowdown]);
 
-  // Check if currently selected discard allows Knock/Gin
   const projectedDeadwood = useMemo(() => {
     if (phase !== "DISCARD" || !selectedId) return userAnalysis.deadwood;
     return analyzeGinHand(userHand.filter((c) => c.id !== selectedId)).deadwood;
   }, [phase, selectedId, userHand, userAnalysis.deadwood]);
 
   const topDiscard = discardPile[discardPile.length - 1] || null;
+  const isShowdown = !!showdownData;
 
   return (
     <GameShell
@@ -381,74 +418,136 @@ export default function GinRummyGame({ game }) {
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-3 sm:p-5 gap-4">
-        {/* Opponent Area */}
+      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
+        {/* Opponent Area (Reveals Melds & Deadwood at Showdown!) */}
         {opponent && (
           <div className="flex flex-col items-center gap-2">
             <div
-              className={`rounded-2xl bg-black/45 border px-4 py-2 flex items-center gap-3 ${
-                turn === "OPP" ? "border-amber-400 animate-turn-ring" : "border-white/10"
+              className={`rounded-2xl bg-black/50 border px-4 py-1.5 flex items-center gap-3 ${
+                !isShowdown && turn === "OPP"
+                  ? "border-amber-400 animate-turn-ring"
+                  : "border-white/15"
               }`}
             >
               <div
-                className={`h-9 w-9 rounded-full bg-gradient-to-br ${opponent.avatarColor} flex items-center justify-center text-xs font-black text-white`}
+                className={`h-8 w-8 rounded-full bg-gradient-to-br ${opponent.avatarColor} flex items-center justify-center text-xs font-black text-white`}
               >
                 {opponent.initials}
               </div>
               <div>
                 <p className="text-xs font-bold text-white">{opponent.name}</p>
                 <p className="text-[10px] text-emerald-300">
-                  {opponent.city} • {showdown ? `${oppAnalysis.deadwood} deadwood` : "10 cards"}
+                  {isShowdown
+                    ? `Revealed • Deadwood: ${oppAnalysis.deadwood} pts`
+                    : `${opponent.city} • 10 cards`}
                 </p>
               </div>
             </div>
-            <div className="flex items-center -space-x-5">
-              {oppHand.map((c) => (
-                <PlayingCard key={c.id} card={c} faceDown={!showdown} size="sm" />
-              ))}
+
+            <div className="flex flex-wrap items-center justify-center -space-x-4 sm:-space-x-5 pt-2">
+              {oppHand.map((c) => {
+                const oppMelded = isShowdown && oppAnalysis.meldedIds.has(c.id);
+                return (
+                  <div key={c.id} className="relative">
+                    {oppMelded && (
+                      <span className="absolute -top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-emerald-500 px-1 text-[8px] font-black text-slate-950">
+                        MELD
+                      </span>
+                    )}
+                    <PlayingCard
+                      card={c}
+                      faceDown={!isShowdown}
+                      size="sm"
+                      animate={isShowdown ? "animate-deal" : ""}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* Center Stock & Discard */}
-        <div className="flex items-center justify-center gap-8 py-3">
-          <div className="flex flex-col items-center gap-1.5">
-            <span className="text-[10px] font-bold uppercase text-slate-200">
-              Stock ({stock.length})
-            </span>
-            <div className={turn === "USER" && phase === "DRAW" ? "ring-2 ring-amber-400 rounded-lg animate-pulse" : ""}>
-              <PlayingCard faceDown size="md" onClick={() => handleUserDraw("stock")} />
+        {/* Center Stock, Discard OR Showdown Banner */}
+        <div className="flex flex-col items-center justify-center gap-3 py-1">
+          {showdownData ? (
+            <div className="rounded-2xl bg-black/85 border-2 border-amber-400 px-5 py-3 text-center space-y-2 animate-deal">
+              <p className="text-sm sm:text-base font-black text-amber-300">
+                {showdownData.headline}
+              </p>
+              <p className="text-xs text-slate-200">{showdownData.detail}</p>
+              <button
+                onClick={() => openFinalResult(showdownData)}
+                className="inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-5 py-1.5 text-xs font-black text-white"
+              >
+                Continue to Result <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-center gap-8">
+              <div className="flex flex-col items-center gap-1">
+                <span className="text-[10px] font-bold uppercase text-slate-200">
+                  Stock ({stock.length})
+                </span>
+                <div
+                  className={
+                    turn === "USER" && phase === "DRAW"
+                      ? "ring-2 ring-amber-400 rounded-lg animate-pulse"
+                      : ""
+                  }
+                >
+                  <PlayingCard faceDown size="md" onClick={() => handleUserDraw("stock")} />
+                </div>
+              </div>
 
-          <div className="flex flex-col items-center gap-1.5">
-            <span className="text-[10px] font-bold uppercase text-slate-200">
-              Discard Pile
-            </span>
-            <div className={turn === "USER" && phase === "DRAW" ? "ring-2 ring-emerald-400 rounded-lg" : ""}>
-              {topDiscard ? (
-                <PlayingCard
-                  card={topDiscard}
-                  size="md"
-                  playable={turn === "USER" && phase === "DRAW"}
-                  animate="animate-play"
-                  onClick={() => handleUserDraw("discard")}
-                />
-              ) : (
-                <div className="w-14 h-20 rounded-lg border-2 border-dashed border-white/25" />
-              )}
+              <div className="flex flex-col items-center gap-1">
+                <span className="text-[10px] font-bold uppercase text-slate-200">
+                  Discard Pile
+                </span>
+                <div
+                  className={
+                    turn === "USER" && phase === "DRAW"
+                      ? "ring-2 ring-emerald-400 rounded-lg"
+                      : ""
+                  }
+                >
+                  {topDiscard ? (
+                    <PlayingCard
+                      card={topDiscard}
+                      size="md"
+                      playable={turn === "USER" && phase === "DRAW"}
+                      animate="animate-play"
+                      onClick={() => handleUserDraw("discard")}
+                    />
+                  ) : (
+                    <div className="w-14 h-20 rounded-lg border-2 border-dashed border-white/25" />
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* User Hand + Controls */}
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between rounded-xl bg-black/45 border border-white/10 px-3.5 py-2 text-xs">
-            <span className="font-bold text-white">{playerName} (You)</span>
+        {/* User Hand + Action Controls */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">{playerName}</span>
+              {!isShowdown && turn === "USER" && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
+                    turnTimer <= 6
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-amber-400/20 text-amber-300"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" /> {turnTimer}s
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-3">
               <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
                 <Sparkles className="h-3.5 w-3.5" />
-                Melded: {userAnalysis.meldedIds.size} cards
+                Melded: {userAnalysis.meldedIds.size}
               </span>
               <span className="text-amber-300 font-black">
                 Deadwood: {projectedDeadwood}
@@ -456,7 +555,7 @@ export default function GinRummyGame({ game }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center -space-x-3 sm:-space-x-4 pt-2 pb-1 min-h-[104px]">
+          <div className="flex flex-wrap items-center justify-center -space-x-3 sm:-space-x-4 pt-2 pb-1 min-h-[100px]">
             {userHand.map((card) => {
               const isMelded = userAnalysis.meldedIds.has(card.id);
               return (
@@ -470,8 +569,9 @@ export default function GinRummyGame({ game }) {
                     card={card}
                     size="md"
                     selected={selectedId === card.id}
-                    playable
+                    playable={!isShowdown}
                     onClick={() => {
+                      if (isShowdown) return;
                       soundFX.cardSnap();
                       setSelectedId((prev) => (prev === card.id ? null : card.id));
                     }}
@@ -483,7 +583,12 @@ export default function GinRummyGame({ game }) {
 
           <div className="flex flex-wrap items-center justify-center gap-2">
             <button
-              onClick={toggleSort}
+              onClick={() => {
+                const nextMode = sortMode === "suit" ? "rank" : "suit";
+                setSortMode(nextMode);
+                setUserHand((prev) => sortCards(prev, nextMode));
+                soundFX.cardDeal();
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 px-3.5 py-2 text-xs font-bold text-white"
             >
               <Shuffle className="h-3.5 w-3.5" />
@@ -492,31 +597,30 @@ export default function GinRummyGame({ game }) {
 
             <button
               onClick={() => handleUserDiscard(false)}
-              disabled={turn !== "USER" || phase !== "DISCARD" || !selectedId}
-              className="rounded-xl gk-btn-gold disabled:opacity-40 px-5 py-2 text-xs font-black"
+              disabled={isShowdown || turn !== "USER" || phase !== "DISCARD" || !selectedId}
+              className="rounded-xl gk-btn-gold disabled:opacity-35 px-4 py-2 text-xs font-black"
             >
-              Discard Card
+              Discard
             </button>
 
             <button
               onClick={() => handleUserDiscard(true)}
               disabled={
+                isShowdown ||
                 turn !== "USER" ||
                 phase !== "DISCARD" ||
                 !selectedId ||
                 projectedDeadwood > 10
               }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 px-5 py-2 text-xs font-black text-slate-950"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 px-4 py-2 text-xs font-black text-slate-950"
             >
               {projectedDeadwood === 0 ? (
                 <>
-                  <CheckCircle2 className="h-4 w-4" />
-                  Call GIN!
+                  <CheckCircle2 className="h-4 w-4" /> Call GIN!
                 </>
               ) : (
                 <>
-                  <HandMetal className="h-4 w-4" />
-                  Knock ({projectedDeadwood})
+                  <HandMetal className="h-4 w-4" /> Knock ({projectedDeadwood})
                 </>
               )}
             </button>
