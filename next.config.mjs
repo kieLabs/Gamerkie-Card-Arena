@@ -4,7 +4,7 @@ const isProd = process.env.NODE_ENV === "production";
 // IMPORTANT: Apne GitHub repository ka exact naam yahan likhein (case-sensitive)
 // Example: agar URL https://kielabs.github.io/Gamerkie-Cards/ hai toh "/Gamerkie-Cards"
 // Agar custom domain (jaise cards.gamerkie.com) par hai toh "" (empty) rakhein
-const REPO_BASE_PATH = isProd ? "/Gamerkie-Cards" : "";
+const REPO_BASE_PATH = isProd ? "/Gamerkie-Card-Arena" : "";
 
 const nextConfig = {
   output: "export",
