@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Clock, Eye, X } from "lucide-react";
 import GameShell from "@/components/GameShell";
 import MatchmakingModal from "@/components/MatchmakingModal";
 import PlayingCard from "@/components/PlayingCard";
@@ -16,6 +16,7 @@ import {
 import { soundFX } from "@/lib/soundEngine";
 
 const TOTAL_ROUNDS = 5;
+const TURN_SECONDS = 20;
 
 function estimateSmartBid(hand) {
   let bid = 0;
@@ -39,15 +40,19 @@ export default function CallBreakGame({ game }) {
   const [hands, setHands] = useState([[], [], [], []]);
   const [bids, setBids] = useState([null, null, null, null]);
   const [tricksWon, setTricksWon] = useState([0, 0, 0, 0]);
+  const [roundHistory, setRoundHistory] = useState([]); // Array of 4-element round deltas
   const [totalScores, setTotalScores] = useState([0, 0, 0, 0]);
-  const [trickCards, setTrickCards] = useState([]); // [{ playerIndex, card }]
+  const [trickCards, setTrickCards] = useState([]);
+  const [lastTrick, setLastTrick] = useState([]);
+  const [showLastTrick, setShowLastTrick] = useState(false);
   const [turnIndex, setTurnIndex] = useState(0);
+  const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [resolvingTrick, setResolvingTrick] = useState(false);
   const [statusText, setStatusText] = useState("Matching Call Break table...");
   const [result, setResult] = useState(null);
 
   const dealRound = useCallback((roundNum, starterIdx = 0) => {
-    const deck = shuffleDeck(createDeck(roundNum));
+    const deck = shuffleDeck(createDeck(roundNum * 19));
     const dealt = [
       sortHandBySuit(deck.slice(0, 13)),
       sortHandBySuit(deck.slice(13, 26)),
@@ -63,11 +68,14 @@ export default function CallBreakGame({ game }) {
     ]);
     setTricksWon([0, 0, 0, 0]);
     setTrickCards([]);
+    setLastTrick([]);
+    setShowLastTrick(false);
     setRound(roundNum);
     setTurnIndex(starterIdx);
+    setTurnTimer(TURN_SECONDS);
     setPhase("BIDDING");
     setResolvingTrick(false);
-    setStatusText(`Round ${roundNum}/${TOTAL_ROUNDS}: Choose your bid (1 to 8 tricks)`);
+    setStatusText(`Round ${roundNum}/${TOTAL_ROUNDS}: Check your 13 cards & select your Bid (1-8)`);
     soundFX.cardDeal();
   }, []);
 
@@ -87,6 +95,7 @@ export default function CallBreakGame({ game }) {
       ];
       setPlayers(tablePlayers);
       setTotalScores([0, 0, 0, 0]);
+      setRoundHistory([]);
       setResult(null);
       setMatching(false);
       dealRound(1, 0);
@@ -98,7 +107,12 @@ export default function CallBreakGame({ game }) {
     soundFX.chipClick();
     setBids((prev) => [val, prev[1], prev[2], prev[3]]);
     setPhase("PLAYING");
-    setStatusText(turnIndex === 0 ? "Your turn to lead a card" : `${players[turnIndex]?.name} is leading...`);
+    setTurnTimer(TURN_SECONDS);
+    setStatusText(
+      turnIndex === 0
+        ? "Your turn to lead!"
+        : `${players[turnIndex]?.shortName} leads the first trick...`
+    );
   };
 
   const legalUserCards = useMemo(() => {
@@ -128,10 +142,28 @@ export default function CallBreakGame({ game }) {
         setResolvingTrick(true);
       } else {
         setTurnIndex((pIdx + 1) % 4);
+        setTurnTimer(TURN_SECONDS);
       }
       return next;
     });
   }, []);
+
+  // User turn timer (auto-play legal card so table never stalls)
+  useEffect(() => {
+    if (matching || result || phase !== "PLAYING" || resolvingTrick || turnIndex !== 0) {
+      return;
+    }
+    const t = setInterval(() => {
+      setTurnTimer((prev) => {
+        if (prev <= 1 && legalUserCards.length > 0) {
+          playCardForPlayer(0, legalUserCards[0]);
+          return TURN_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [matching, result, phase, resolvingTrick, turnIndex, legalUserCards, playCardForPlayer]);
 
   // Resolve completed 4-card trick
   useEffect(() => {
@@ -143,13 +175,12 @@ export default function CallBreakGame({ game }) {
 
     const timer = setTimeout(() => {
       const nextTricks = tricksWon.map((t, i) => (i === winnerIdx ? t + 1 : t));
+      setLastTrick(trickCards);
       setTricksWon(nextTricks);
       setTrickCards([]);
       setResolvingTrick(false);
 
-      const cardsLeft = hands[0].length;
-      if (cardsLeft === 0) {
-        // Compute Round Scores
+      if (hands[0].length === 0) {
         const roundDelta = nextTricks.map((won, i) => {
           const bid = bids[i] || 1;
           if (won >= bid) return Number((bid + (won - bid) * 0.1).toFixed(1));
@@ -158,6 +189,7 @@ export default function CallBreakGame({ game }) {
         const nextTotals = totalScores.map((s, i) =>
           Number((s + roundDelta[i]).toFixed(1))
         );
+        setRoundHistory((prev) => [...prev, roundDelta]);
         setTotalScores(nextTotals);
 
         if (round >= TOTAL_ROUNDS) {
@@ -182,24 +214,25 @@ export default function CallBreakGame({ game }) {
           setResult({
             won: userWon,
             title: userWon ? "Call Break Champion!" : `${ranked[0].name} Won`,
-            subtitle: `Final 5-Round Score: ${nextTotals[0]} points`,
+            subtitle: `5-Round Final Score: ${nextTotals[0]} points`,
             coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
             scoreboard: ranked,
           });
         } else {
           setPhase("ROUND_SUMMARY");
-          setStatusText(`Round ${round} complete! Ready for Round ${round + 1}.`);
+          setStatusText(`Round ${round} Complete! Check the 5-Round Scorecard.`);
         }
       } else {
         setTurnIndex(winnerIdx);
-        setStatusText(
-          winnerIdx === 0
-            ? "Your turn to lead!"
-            : `${players[winnerIdx]?.shortName}'s turn...`
-        );
-        if (winnerIdx === 0) soundFX.turnAlert();
+        setTurnTimer(TURN_SECONDS);
+        if (winnerIdx === 0) {
+          soundFX.turnAlert();
+          setStatusText("Your turn to lead!");
+        } else {
+          setStatusText(`${players[winnerIdx]?.shortName}'s turn...`);
+        }
       }
-    }, 850);
+    }, 820);
 
     return () => clearTimeout(timer);
   }, [
@@ -216,7 +249,7 @@ export default function CallBreakGame({ game }) {
     recordMatch,
   ]);
 
-  // Opponents turn loop
+  // Opponents turn logic
   useEffect(() => {
     if (
       matching ||
@@ -229,17 +262,15 @@ export default function CallBreakGame({ game }) {
     }
 
     const timer = setTimeout(() => {
-      const hand = hands[turnIndex];
       const legal = getLegalTrickCards({
-        hand,
+        hand: hands[turnIndex],
         trickCards,
         trumpSuit: "spades",
         mustBeatHighest: true,
         spadesBroken: true,
       });
-      if (legal.length === 0) return;
+      if (!legal.length) return;
 
-      // Smart tactical pick: win cheaply if possible, else shed lowest
       let chosen = legal[0];
       if (trickCards.length === 0) {
         const highNonSpade = legal.filter((c) => c.suit !== "spades");
@@ -253,14 +284,12 @@ export default function CallBreakGame({ game }) {
             (c.suit === "spades" && currentWin.suit !== "spades") ||
             (c.suit === currentWin.suit && c.value > currentWin.value)
         );
-        if (winners.length > 0) {
-          chosen = winners.sort((a, b) => a.value - b.value)[0];
-        } else {
-          chosen = legal.sort((a, b) => a.value - b.value)[0];
-        }
+        chosen = winners.length
+          ? winners.sort((a, b) => a.value - b.value)[0]
+          : legal.sort((a, b) => a.value - b.value)[0];
       }
       playCardForPlayer(turnIndex, chosen);
-    }, 680);
+    }, 650);
 
     return () => clearTimeout(timer);
   }, [matching, result, phase, resolvingTrick, turnIndex, hands, trickCards, playCardForPlayer]);
@@ -271,9 +300,20 @@ export default function CallBreakGame({ game }) {
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`Round ${round}/${TOTAL_ROUNDS} • ♠ Trump`}
+      roundLabel={`R${round}/${TOTAL_ROUNDS} • ♠ Trump`}
       result={result}
       onPlayAgain={() => setMatching(true)}
+      headerExtra={
+        lastTrick.length === 4 ? (
+          <button
+            onClick={() => setShowLastTrick((v) => !v)}
+            className="hidden sm:inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-300"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            Last Hand
+          </button>
+        ) : null
+      }
     >
       {matching && (
         <MatchmakingModal
@@ -285,16 +325,38 @@ export default function CallBreakGame({ game }) {
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-3 sm:p-5 gap-3">
+      <div className="relative flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
+        {/* Last Trick Quick Popup */}
+        {showLastTrick && lastTrick.length === 4 && (
+          <div className="absolute top-3 right-3 z-30 rounded-2xl bg-black/90 border border-amber-400/60 p-3 shadow-2xl animate-deal">
+            <div className="flex items-center justify-between gap-4 mb-2">
+              <span className="text-[11px] font-black text-amber-300">Previous Trick</span>
+              <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              {lastTrick.map((t, i) => (
+                <div key={i} className="flex flex-col items-center gap-1">
+                  <PlayingCard card={t.card} size="xs" />
+                  <span className="text-[9px] text-slate-300">
+                    {players[t.playerIndex]?.shortName?.slice(0, 6)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Opponents Top Row */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {players.slice(1).map((p, idx) => {
             const pIdx = idx + 1;
             const active = phase === "PLAYING" && turnIndex === pIdx && !resolvingTrick;
             return (
               <div
                 key={p.id}
-                className={`rounded-2xl bg-black/45 border px-2.5 py-2 flex items-center justify-between gap-2 ${
+                className={`rounded-2xl bg-black/50 border px-2.5 py-2 flex items-center justify-between gap-2 ${
                   active ? "border-amber-400 animate-turn-ring" : "border-white/10"
                 }`}
               >
@@ -319,22 +381,22 @@ export default function CallBreakGame({ game }) {
           })}
         </div>
 
-        {/* Center Trick Felt / Bidding Box */}
-        <div className="flex-1 flex items-center justify-center min-h-[200px]">
+        {/* Center Felt / Bidding / 5-Round Scorecard */}
+        <div className="flex-1 flex items-center justify-center min-h-[195px]">
           {phase === "BIDDING" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/75 border border-amber-400/50 p-5 text-center animate-deal">
-              <h2 className="text-base font-black text-white">
-                Call Your Tricks (Round {round})
+            <div className="w-full max-w-md rounded-2xl bg-black/80 border-2 border-amber-400/60 p-4 text-center animate-deal">
+              <h2 className="text-sm sm:text-base font-black text-amber-300">
+                Call Your Tricks — Round {round}/{TOTAL_ROUNDS}
               </h2>
-              <p className="text-xs text-slate-300 mt-1">
-                Inspect your hand below and pick how many hands you can win.
+              <p className="text-[11px] text-slate-300 mt-0.5">
+                Look at your Spades &amp; Aces below and pick your target hands.
               </p>
-              <div className="mt-4 grid grid-cols-4 gap-2">
+              <div className="mt-3 grid grid-cols-4 gap-2">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((b) => (
                   <button
                     key={b}
                     onClick={() => handleSelectBid(b)}
-                    className="rounded-xl gk-btn-primary py-2.5 text-base font-black text-white"
+                    className="rounded-xl gk-btn-primary py-2 text-base font-black text-white"
                   >
                     {b}
                   </button>
@@ -342,35 +404,55 @@ export default function CallBreakGame({ game }) {
               </div>
             </div>
           ) : phase === "ROUND_SUMMARY" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/80 border border-amber-400/50 p-5 text-center animate-deal">
-              <h2 className="text-lg font-black text-amber-300">
-                Round {round} Standings
+            <div className="w-full max-w-lg rounded-2xl bg-black/85 border-2 border-amber-400/60 p-4 text-center animate-deal overflow-x-auto">
+              <h2 className="text-base font-black text-amber-300 mb-2">
+                Scorecard After Round {round}/{TOTAL_ROUNDS}
               </h2>
-              <div className="mt-3 space-y-1.5 text-left text-xs">
-                {players.map((p, i) => (
-                  <div
-                    key={p.id}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 ${
-                      p.isUser ? "bg-amber-500/20 text-amber-200 font-bold" : "bg-white/5 text-slate-200"
-                    }`}
-                  >
-                    <span>
-                      {p.name} (Won {tricksWon[i]}/{bids[i]})
-                    </span>
-                    <span className="font-mono font-black">{totalScores[i]} pts</span>
-                  </div>
-                ))}
-              </div>
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead>
+                  <tr className="border-b border-white/15 text-slate-400">
+                    <th className="py-1.5">Player</th>
+                    {roundHistory.map((_, rIdx) => (
+                      <th key={rIdx} className="py-1.5 text-center">R{rIdx + 1}</th>
+                    ))}
+                    <th className="py-1.5 text-right text-amber-300">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {players.map((p, i) => (
+                    <tr
+                      key={p.id}
+                      className={`border-b border-white/5 ${
+                        p.isUser ? "text-amber-200 font-bold" : "text-slate-200"
+                      }`}
+                    >
+                      <td className="py-1.5 truncate max-w-[110px]">{p.shortName}</td>
+                      {roundHistory.map((rh, rIdx) => (
+                        <td
+                          key={rIdx}
+                          className={`py-1.5 text-center font-mono ${
+                            rh[i] >= 0 ? "text-emerald-300" : "text-rose-400"
+                          }`}
+                        >
+                          {rh[i]}
+                        </td>
+                      ))}
+                      <td className="py-1.5 text-right font-mono font-black text-white">
+                        {totalScores[i]}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
               <button
                 onClick={() => dealRound(round + 1, round % 4)}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl gk-btn-primary px-6 py-2.5 text-sm font-black text-white"
+                className="mt-4 inline-flex items-center gap-2 rounded-xl gk-btn-primary px-6 py-2 text-xs sm:text-sm font-black text-white"
               >
-                Start Round {round + 1}
-                <ArrowRight className="h-4 w-4" />
+                Start Round {round + 1} <ArrowRight className="h-4 w-4" />
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-2 w-64 h-52">
+            <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-2 w-64 h-48">
               <div className="col-start-2 row-start-1">
                 {cardOnTable(2) && (
                   <PlayingCard card={cardOnTable(2)} size="sm" animate="animate-play" />
@@ -381,8 +463,9 @@ export default function CallBreakGame({ game }) {
                   <PlayingCard card={cardOnTable(1)} size="sm" animate="animate-play" />
                 )}
               </div>
-              <div className="col-start-2 row-start-2 flex items-center justify-center">
-                <span className="text-2xl text-white/20 font-black">♠</span>
+              <div className="col-start-2 row-start-2 flex flex-col items-center justify-center">
+                <span className="text-2xl text-white/25 font-black leading-none">♠</span>
+                <span className="text-[9px] text-amber-300/70 font-bold">TRUMP</span>
               </div>
               <div className="col-start-3 row-start-2">
                 {cardOnTable(3) && (
@@ -399,12 +482,33 @@ export default function CallBreakGame({ game }) {
         </div>
 
         {/* User Stats + Hand */}
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between rounded-xl bg-black/45 border border-white/10 px-3.5 py-2 text-xs">
-            <span className="font-bold text-white">{playerName} (You)</span>
-            <div className="flex items-center gap-4">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-black text-white">{playerName}</span>
+              {phase === "PLAYING" && turnIndex === 0 && !resolvingTrick && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
+                    turnTimer <= 6
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-amber-400/20 text-amber-300"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" /> {turnTimer}s
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              {lastTrick.length === 4 && (
+                <button
+                  onClick={() => setShowLastTrick((v) => !v)}
+                  className="sm:hidden text-[10px] font-bold text-sky-300 underline"
+                >
+                  Last Hand
+                </button>
+              )}
               <span className="text-amber-300 font-bold">
-                Tricks: {tricksWon[0]} / {bids[0] ?? "-"}
+                Won: {tricksWon[0]}/{bids[0] ?? "-"}
               </span>
               <span className="text-emerald-300 font-mono font-black">
                 Total: {totalScores[0]}
@@ -412,7 +516,7 @@ export default function CallBreakGame({ game }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center -space-x-4 sm:-space-x-5 pt-2 pb-1 min-h-[96px]">
+          <div className="flex flex-wrap items-center justify-center -space-x-4 sm:-space-x-5 pt-1 pb-1 min-h-[92px]">
             {hands[0].map((card) => {
               const canPlay = phase === "PLAYING" && legalUserIds.has(card.id);
               const dim = phase === "PLAYING" && turnIndex === 0 && !canPlay;
