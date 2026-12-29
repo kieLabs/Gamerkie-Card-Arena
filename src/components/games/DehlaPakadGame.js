@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Sparkles, Users } from "lucide-react";
+import { Clock, Eye, Sparkles, Users, X } from "lucide-react";
 import GameShell from "@/components/GameShell";
 import MatchmakingModal from "@/components/MatchmakingModal";
 import PlayingCard from "@/components/PlayingCard";
@@ -16,17 +16,35 @@ import {
 } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
+const TURN_SECONDS = 20;
+const ALL_TENS = [
+  { suit: "spades", label: "10♠" },
+  { suit: "hearts", label: "10♥" },
+  { suit: "clubs", label: "10♣" },
+  { suit: "diamonds", label: "10♦" },
+];
+
 export default function DehlaPakadGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
   const [matching, setMatching] = useState(true);
-  const [players, setPlayers] = useState([]); // 0 & 2 = Your Team, 1 & 3 = Opponents
+  const [players, setPlayers] = useState([]);
   const [hands, setHands] = useState([[], [], [], []]);
-  const [trumpSuit, setTrumpSuit] = useState(null); // Revealed dynamically on first cut!
+  const [trumpSuit, setTrumpSuit] = useState(null);
   const [trickCards, setTrickCards] = useState([]);
+  const [lastTrick, setLastTrick] = useState([]);
+  const [showLastTrick, setShowLastTrick] = useState(false);
   const [turnIndex, setTurnIndex] = useState(0);
+  const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [resolving, setResolving] = useState(false);
 
+  // Track owner of each of the 4 Dehlas: { spades: null|'us'|'them', ... }
+  const [tenOwners, setTenOwners] = useState({
+    spades: null,
+    hearts: null,
+    clubs: null,
+    diamonds: null,
+  });
   const [teamStats, setTeamStats] = useState({
     usTens: 0,
     themTens: 0,
@@ -64,11 +82,15 @@ export default function DehlaPakadGame({ game }) {
       setHands(dealt);
       setTrumpSuit(null);
       setTrickCards([]);
+      setLastTrick([]);
+      setShowLastTrick(false);
       setTurnIndex(0);
+      setTurnTimer(TURN_SECONDS);
       setResolving(false);
+      setTenOwners({ spades: null, hearts: null, clubs: null, diamonds: null });
       setTeamStats({ usTens: 0, themTens: 0, usTricks: 0, themTricks: 0 });
       setResult(null);
-      setStatusText("Capture 10s (Dehlas)! Trump reveals automatically on the first suit cut.");
+      setStatusText("Capture 10s (Dehlas)! First suit cut reveals Hukum (Trump).");
       soundFX.cardDeal();
     },
     [deductCoins, game.entryCoins, playerName]
@@ -99,13 +121,13 @@ export default function DehlaPakadGame({ game }) {
     (pIdx, card) => {
       soundFX.cardSnap();
 
-      // Dynamic Mindi Cut-Trump Declaration!
+      // Dynamic Mindi Cut-Trump Declaration
       if (!trumpSuit && trickCards.length > 0) {
         const leadSuit = trickCards[0].card.suit;
         if (card.suit !== leadSuit) {
           setTrumpSuit(card.suit);
           setStatusText(
-            `TRUMP DECLARED! ${players[pIdx]?.shortName} cut with ${SUIT_SYMBOLS[card.suit]} ${card.suit.toUpperCase()}!`
+            `HUKUM DECLARED! ${players[pIdx]?.shortName} cut with ${SUIT_SYMBOLS[card.suit]} ${card.suit.toUpperCase()}!`
           );
           soundFX.chipClick();
         }
@@ -116,38 +138,72 @@ export default function DehlaPakadGame({ game }) {
       );
       setTrickCards((prev) => {
         const next = [...prev, { playerIndex: pIdx, card }];
-        if (next.length === 4) setResolving(true);
-        else setTurnIndex((pIdx + 1) % 4);
+        if (next.length === 4) {
+          setResolving(true);
+        } else {
+          setTurnIndex((pIdx + 1) % 4);
+          setTurnTimer(TURN_SECONDS);
+        }
         return next;
       });
     },
     [trumpSuit, trickCards, players]
   );
 
-  // Resolve 4-card trick & count captured 10s
+  // User turn timer
+  useEffect(() => {
+    if (matching || result || resolving || turnIndex !== 0) return;
+    const t = setInterval(() => {
+      setTurnTimer((prev) => {
+        if (prev <= 1 && legalCards.length > 0) {
+          playCard(0, legalCards[0]);
+          return TURN_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [matching, result, resolving, turnIndex, legalCards, playCard]);
+
+  // Resolve 4-card trick & update visual 4-Dehla ownership
   useEffect(() => {
     if (!resolving || trickCards.length !== 4) return;
 
     const winnerIdx = determineTrickWinner(trickCards, trumpSuit).playerIndex;
     const isUs = winnerIdx === 0 || winnerIdx === 2;
-    const tensInTrick = trickCards.filter((t) => t.card.rank === "10").length;
+    const capturedTenCards = trickCards
+      .filter((t) => t.card.rank === "10")
+      .map((t) => t.card);
 
-    if (tensInTrick > 0) {
+    if (capturedTenCards.length > 0) {
       soundFX.winFanfare();
       setStatusText(
-        `${players[winnerIdx]?.shortName} captured ${tensInTrick} Dehla (10)!`
+        `${players[winnerIdx]?.shortName} captured ${capturedTenCards
+          .map((c) => `10${SUIT_SYMBOLS[c.suit]}`)
+          .join(", ")}!`
       );
     } else {
       setStatusText(`${players[winnerIdx]?.shortName} won the trick`);
     }
 
     const timer = setTimeout(() => {
+      if (capturedTenCards.length > 0) {
+        setTenOwners((prev) => {
+          const updated = { ...prev };
+          capturedTenCards.forEach((c) => {
+            updated[c.suit] = isUs ? "us" : "them";
+          });
+          return updated;
+        });
+      }
+
       const nextStats = {
-        usTens: teamStats.usTens + (isUs ? tensInTrick : 0),
-        themTens: teamStats.themTens + (!isUs ? tensInTrick : 0),
+        usTens: teamStats.usTens + (isUs ? capturedTenCards.length : 0),
+        themTens: teamStats.themTens + (!isUs ? capturedTenCards.length : 0),
         usTricks: teamStats.usTricks + (isUs ? 1 : 0),
         themTricks: teamStats.themTricks + (!isUs ? 1 : 0),
       };
+      setLastTrick(trickCards);
       setTeamStats(nextStats);
       setTrickCards([]);
       setResolving(false);
@@ -160,7 +216,7 @@ export default function DehlaPakadGame({ game }) {
         if (nextStats.usTens === 4) {
           userWon = true;
           title = "MINDI KOT! 4/4 Dehlas!";
-          subtitle = "Total sweep! Your partnership captured every single 10!";
+          subtitle = "Total Sweep! Your partnership captured all four 10s!";
         } else if (nextStats.themTens === 4) {
           userWon = false;
           title = "Opponents Scored Mindi Kot";
@@ -207,12 +263,13 @@ export default function DehlaPakadGame({ game }) {
         });
       } else {
         setTurnIndex(winnerIdx);
+        setTurnTimer(TURN_SECONDS);
         if (winnerIdx === 0) {
           soundFX.turnAlert();
           setStatusText("Your turn to lead!");
         }
       }
-    }, 850);
+    }, 820);
 
     return () => clearTimeout(timer);
   }, [
@@ -228,7 +285,7 @@ export default function DehlaPakadGame({ game }) {
     recordMatch,
   ]);
 
-  // Partner & Opponents smart Dehla logic
+  // Partner & Opponents smart Mindi turns
   useEffect(() => {
     if (matching || result || resolving || turnIndex === 0) return;
 
@@ -244,7 +301,6 @@ export default function DehlaPakadGame({ game }) {
 
       let chosen = legal[0];
       if (trickCards.length === 0) {
-        // Lead high Ace/King or safe low non-10
         const aces = legal.filter((c) => c.value === 14);
         const nonTens = legal.filter((c) => c.rank !== "10");
         chosen = aces.length
@@ -256,12 +312,10 @@ export default function DehlaPakadGame({ game }) {
         const tenCard = legal.find((c) => c.rank === "10");
 
         if (partnerWinning && tenCard) {
-          // Feed a 10 to winning partner!
           chosen = tenCard;
         } else if (partnerWinning) {
           chosen = [...legal].sort((a, b) => a.value - b.value)[0];
         } else {
-          // Try to win the trick if a 10 is on the table or cheaply
           const hasTenOnTable = trickCards.some((t) => t.card.rank === "10");
           const winners = legal.filter(
             (c) =>
@@ -279,7 +333,7 @@ export default function DehlaPakadGame({ game }) {
         }
       }
       playCard(turnIndex, chosen);
-    }, 700);
+    }, 680);
 
     return () => clearTimeout(timer);
   }, [matching, result, resolving, turnIndex, hands, trickCards, trumpSuit, playCard]);
@@ -292,11 +346,21 @@ export default function DehlaPakadGame({ game }) {
       statusText={statusText}
       roundLabel={
         trumpSuit
-          ? `Trump: ${SUIT_SYMBOLS[trumpSuit]} ${trumpSuit.toUpperCase()}`
-          : "Trump: Hidden"
+          ? `Hukum: ${SUIT_SYMBOLS[trumpSuit]} ${trumpSuit.toUpperCase()}`
+          : "Hukum: Hidden"
       }
       result={result}
       onPlayAgain={() => setMatching(true)}
+      headerExtra={
+        lastTrick.length === 4 ? (
+          <button
+            onClick={() => setShowLastTrick((v) => !v)}
+            className="hidden sm:inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-300"
+          >
+            <Eye className="h-3.5 w-3.5" /> Last Hand
+          </button>
+        ) : null
+      }
     >
       {matching && (
         <MatchmakingModal
@@ -308,49 +372,96 @@ export default function DehlaPakadGame({ game }) {
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-3 sm:p-5 gap-3">
-        {/* Partnership Dehla Counter */}
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
-          <div className="rounded-2xl bg-emerald-950/75 border border-emerald-400/40 px-3.5 py-2 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-emerald-400" />
-              <div>
-                <p className="font-black text-emerald-300">
-                  Your Team (You + {players[2]?.shortName || "Partner"})
-                </p>
-                <p className="text-[10px] text-slate-300">Tricks: {teamStats.usTricks}</p>
-              </div>
+      <div className="relative flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-2.5">
+        {/* Last Trick Popup */}
+        {showLastTrick && lastTrick.length === 4 && (
+          <div className="absolute top-3 right-3 z-30 rounded-2xl bg-black/90 border border-amber-400/60 p-3 shadow-2xl animate-deal">
+            <div className="flex items-center justify-between gap-4 mb-2">
+              <span className="text-[11px] font-black text-amber-300">Previous Trick</span>
+              <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
-            <div className="text-right">
-              <span className="block text-[9px] text-amber-300 font-bold">DEHLAS</span>
-              <span className="text-lg font-mono font-black text-white">{teamStats.usTens}/4</span>
+            <div className="flex items-center gap-2">
+              {lastTrick.map((t, i) => (
+                <div key={i} className="flex flex-col items-center gap-1">
+                  <PlayingCard card={t.card} size="xs" />
+                  <span className="text-[9px] text-slate-300">
+                    {players[t.playerIndex]?.shortName?.slice(0, 6)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Top Partnership Score + Visual 4-Dehla Badges */}
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-2xl bg-emerald-950/80 border border-emerald-400/40 px-3 py-1.5 flex items-center justify-between">
+              <div className="flex items-center gap-2 min-w-0">
+                <Users className="h-4 w-4 text-emerald-400 shrink-0" />
+                <div className="min-w-0">
+                  <p className="truncate font-black text-emerald-300">
+                    You + {players[2]?.shortName || "Partner"}
+                  </p>
+                  <p className="text-[10px] text-slate-300">Tricks: {teamStats.usTricks}</p>
+                </div>
+              </div>
+              <span className="text-base font-mono font-black text-white">
+                {teamStats.usTens}/4
+              </span>
+            </div>
+
+            <div className="rounded-2xl bg-rose-950/80 border border-rose-400/40 px-3 py-1.5 flex items-center justify-between">
+              <div className="min-w-0">
+                <p className="truncate font-black text-rose-300">
+                  {players[1]?.shortName || "Opp 1"} &amp; {players[3]?.shortName || "Opp 2"}
+                </p>
+                <p className="text-[10px] text-slate-300">Tricks: {teamStats.themTricks}</p>
+              </div>
+              <span className="text-base font-mono font-black text-white">
+                {teamStats.themTens}/4
+              </span>
             </div>
           </div>
 
-          <div className="rounded-2xl bg-rose-950/75 border border-rose-400/40 px-3.5 py-2 flex items-center justify-between">
-            <div>
-              <p className="font-black text-rose-300">
-                {players[1]?.shortName || "Opp 1"} & {players[3]?.shortName || "Opp 2"}
-              </p>
-              <p className="text-[10px] text-slate-300">Tricks: {teamStats.themTricks}</p>
-            </div>
-            <div className="text-right">
-              <span className="block text-[9px] text-rose-300 font-bold">DEHLAS</span>
-              <span className="text-lg font-mono font-black text-white">{teamStats.themTens}/4</span>
-            </div>
+          {/* Visual 4-Dehla Tracker Pill Bar */}
+          <div className="flex items-center justify-center gap-2 rounded-xl bg-black/45 border border-white/10 px-3 py-1.5">
+            <span className="text-[10px] font-bold uppercase text-amber-300">Dehlas:</span>
+            {ALL_TENS.map((ten) => {
+              const owner = tenOwners[ten.suit];
+              const isRed = ten.suit === "hearts" || ten.suit === "diamonds";
+              return (
+                <span
+                  key={ten.suit}
+                  className={`rounded-lg px-2 py-0.5 text-xs font-black border transition ${
+                    owner === "us"
+                      ? "bg-emerald-500 text-slate-950 border-emerald-200 shadow"
+                      : owner === "them"
+                      ? "bg-rose-600 text-white border-rose-300 shadow"
+                      : `bg-white/10 border-dashed border-white/25 ${
+                          isRed ? "text-rose-300" : "text-slate-300"
+                        } opacity-75`
+                  }`}
+                >
+                  {ten.label}
+                </span>
+              );
+            })}
           </div>
         </div>
 
-        {/* Center 4-Seat Table */}
-        <div className="flex-1 flex flex-col items-center justify-center gap-2 min-h-[210px]">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-black/55 border border-amber-400/40 px-3.5 py-1 text-[11px] font-black text-amber-300">
+        {/* Center Table */}
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 min-h-[195px]">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-black/60 border border-amber-400/50 px-3.5 py-1 text-[11px] font-black text-amber-300">
             <Sparkles className="h-3.5 w-3.5" />
             {trumpSuit
               ? `Hukum (Trump): ${SUIT_SYMBOLS[trumpSuit]} ${trumpSuit.toUpperCase()}`
-              : "Hukum Hidden — Cut any suit to declare Trump"}
+              : "Hukum Hidden — Cut any suit to reveal Trump"}
           </div>
 
-          <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-2 w-72 h-52">
+          <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-2 w-72 h-48">
             <div className="col-start-2 row-start-1 flex flex-col items-center gap-1">
               <span className="text-[10px] font-bold text-emerald-300">
                 {players[2]?.shortName} (Partner)
@@ -374,28 +485,55 @@ export default function DehlaPakadGame({ game }) {
           </div>
         </div>
 
-        {/* User Hand */}
-        <div className="flex flex-wrap items-center justify-center -space-x-4 sm:-space-x-5 pt-2 pb-1 min-h-[96px]">
-          {hands[0].map((card) => {
-            const valid = legalIds.has(card.id);
-            const isTen = card.rank === "10";
-            return (
-              <div key={card.id} className="relative">
-                {isTen && (
-                  <span className="absolute -top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-amber-400 px-1 text-[8px] font-black text-slate-950">
-                    10
-                  </span>
-                )}
-                <PlayingCard
-                  card={card}
-                  size="md"
-                  playable={valid}
-                  dimmed={turnIndex === 0 && !resolving && !valid}
-                  onClick={() => valid && playCard(0, card)}
-                />
-              </div>
-            );
-          })}
+        {/* User Strip + Hand */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">{playerName}</span>
+              {turnIndex === 0 && !resolving && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
+                    turnTimer <= 6
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-amber-400/20 text-amber-300"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" /> {turnTimer}s
+                </span>
+              )}
+            </div>
+            {lastTrick.length === 4 && (
+              <button
+                onClick={() => setShowLastTrick((v) => !v)}
+                className="sm:hidden text-[10px] font-bold text-sky-300 underline"
+              >
+                Last Hand
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center -space-x-4 sm:-space-x-5 pt-2 pb-1 min-h-[92px]">
+            {hands[0].map((card) => {
+              const valid = legalIds.has(card.id);
+              const isTen = card.rank === "10";
+              return (
+                <div key={card.id} className="relative">
+                  {isTen && (
+                    <span className="absolute -top-3 left-1/2 -translate-x-1/2 z-10 rounded bg-amber-400 px-1 text-[8px] font-black text-slate-950">
+                      10
+                    </span>
+                  )}
+                  <PlayingCard
+                    card={card}
+                    size="md"
+                    playable={valid}
+                    dimmed={turnIndex === 0 && !resolving && !valid}
+                    onClick={() => valid && playCard(0, card)}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </GameShell>
