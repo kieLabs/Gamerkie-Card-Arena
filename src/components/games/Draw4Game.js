@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RotateCw, RotateCcw, PlusCircle } from "lucide-react";
+import {
+  BellRing,
+  Clock,
+  PlusCircle,
+  RotateCcw,
+  RotateCw,
+} from "lucide-react";
 import GameShell from "@/components/GameShell";
 import MatchmakingModal from "@/components/MatchmakingModal";
 import PlayingCard from "@/components/PlayingCard";
@@ -10,6 +16,7 @@ import { shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
 const COLORS = ["red", "blue", "green", "yellow"];
+const TURN_SECONDS = 20;
 
 const COLOR_BADGES = {
   red: "bg-rose-600 text-white border-rose-300",
@@ -54,9 +61,12 @@ export default function Draw4Game({ game }) {
   const [drawPile, setDrawPile] = useState([]);
   const [discardPile, setDiscardPile] = useState([]);
   const [activeColor, setActiveColor] = useState("red");
-  const [direction, setDirection] = useState(1); // 1 clockwise, -1 counter
+  const [direction, setDirection] = useState(1);
   const [turnIndex, setTurnIndex] = useState(0);
+  const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [pendingWildCard, setPendingWildCard] = useState(null);
+  const [drawnPlayableCard, setDrawnPlayableCard] = useState(null);
+  const [calledLastCard, setCalledLastCard] = useState(false);
   const [statusText, setStatusText] = useState("Matching Draw 4 table...");
   const [result, setResult] = useState(null);
 
@@ -70,8 +80,7 @@ export default function Draw4Game({ game }) {
         deck.splice(0, 7),
         deck.splice(0, 7),
       ];
-      // Start with a non-wild card
-      let firstIdx = deck.findIndex((c) => c.color !== "wild");
+      let firstIdx = deck.findIndex((c) => c.color !== "wild" && c.type === "num");
       if (firstIdx < 0) firstIdx = 0;
       const [firstCard] = deck.splice(firstIdx, 1);
 
@@ -94,9 +103,12 @@ export default function Draw4Game({ game }) {
       setActiveColor(firstCard.color);
       setDirection(1);
       setTurnIndex(0);
+      setTurnTimer(TURN_SECONDS);
       setPendingWildCard(null);
+      setDrawnPlayableCard(null);
+      setCalledLastCard(false);
       setResult(null);
-      setStatusText("Your turn: Match color, symbol, or play Wild!");
+      setStatusText("Your Turn: Match Color, Symbol, or play Wild!");
       soundFX.cardDeal();
     },
     [deductCoins, game.entryCoins, playerName]
@@ -133,11 +145,9 @@ export default function Draw4Game({ game }) {
       let step = 1;
       let penaltyCards = 0;
 
-      if (card.type === "reverse") {
-        nextDir = direction * -1;
-      } else if (card.type === "skip") {
-        step = 2;
-      } else if (card.type === "draw2") {
+      if (card.type === "reverse") nextDir = direction * -1;
+      else if (card.type === "skip") step = 2;
+      else if (card.type === "draw2") {
         penaltyCards = 2;
         step = 2;
       } else if (card.type === "wild4") {
@@ -145,14 +155,25 @@ export default function Draw4Game({ game }) {
         step = 2;
       }
 
-      const nextHands = hands.map((h, i) =>
+      let nextHands = hands.map((h, i) =>
         i === pIdx ? h.filter((c) => c.id !== card.id) : [...h]
       );
-
       let nextDraw = [...drawPile];
       let nextDiscard = [...discardPile, card];
+      let forgotLastNote = "";
 
-      // Check immediate winner
+      // Check LAST CARD callout rule when user drops to 1 card!
+      if (pIdx === 0 && nextHands[0].length === 1 && !calledLastCard) {
+        const pen = drawCardsSafely(2, nextDraw, nextDiscard);
+        nextDraw = pen.nextDraw;
+        nextDiscard = pen.nextDiscard;
+        nextHands[0] = [...nextHands[0], ...pen.drawn];
+        forgotLastNote = " (Forgot LAST CARD call: +2 penalty!)";
+        soundFX.loseTone();
+      }
+      if (pIdx === 0) setCalledLastCard(false);
+
+      // Immediate Winner Check
       if (nextHands[pIdx].length === 0) {
         setHands(nextHands);
         setDiscardPile(nextDiscard);
@@ -167,7 +188,7 @@ export default function Draw4Game({ game }) {
         }
         setResult({
           won: userWon,
-          title: userWon ? "You Emptied Your Hand!" : `${players[pIdx]?.name} Won`,
+          title: userWon ? "You Cleared Your Hand!" : `${players[pIdx]?.name} Won`,
           subtitle: userWon
             ? "First to zero cards in Draw 4 Gamerkie!"
             : "Outplayed on the final stretch.",
@@ -184,7 +205,7 @@ export default function Draw4Game({ game }) {
         return;
       }
 
-      // Apply +2 / +4 penalty to next player in direction
+      // Apply +2 / +4 to victim
       if (penaltyCards > 0) {
         const victimIdx = (pIdx + nextDir + 4) % 4;
         const pulled = drawCardsSafely(penaltyCards, nextDraw, nextDiscard);
@@ -200,6 +221,8 @@ export default function Draw4Game({ game }) {
       setActiveColor(nextColor);
       setDirection(nextDir);
       setTurnIndex(nextTurn);
+      setTurnTimer(TURN_SECONDS);
+      setDrawnPlayableCard(null);
 
       const actionMsg =
         card.type === "wild4"
@@ -207,23 +230,33 @@ export default function Draw4Game({ game }) {
           : card.type === "draw2"
           ? "played Draw +2!"
           : card.type === "skip"
-          ? "skipped the next seat!"
+          ? "skipped next player!"
           : card.type === "reverse"
-          ? "reversed turn order!"
+          ? "reversed direction!"
           : `played ${card.label}`;
 
       if (nextTurn === 0) {
-        setStatusText(`${players[pIdx]?.shortName} ${actionMsg} — Your turn!`);
         soundFX.turnAlert();
+        setStatusText(`${players[pIdx]?.shortName} ${actionMsg}${forgotLastNote} — Your turn!`);
       } else {
-        setStatusText(`${players[pIdx]?.shortName} ${actionMsg}`);
+        setStatusText(`${players[pIdx]?.shortName} ${actionMsg}${forgotLastNote}`);
       }
     },
-    [direction, hands, drawPile, discardPile, players, game.entryCoins, game.prizeCoins, recordMatch]
+    [
+      direction,
+      hands,
+      drawPile,
+      discardPile,
+      calledLastCard,
+      players,
+      game.entryCoins,
+      game.prizeCoins,
+      recordMatch,
+    ]
   );
 
   const handleUserCardClick = (card) => {
-    if (turnIndex !== 0 || result || pendingWildCard) return;
+    if (turnIndex !== 0 || result || pendingWildCard || drawnPlayableCard) return;
     const topCard = discardPile[discardPile.length - 1];
     if (!canPlayDraw4Card(card, topCard, activeColor)) return;
 
@@ -234,17 +267,51 @@ export default function Draw4Game({ game }) {
     executePlay(0, card);
   };
 
-  const handleUserDraw = () => {
-    if (turnIndex !== 0 || result || pendingWildCard) return;
+  const handleUserDraw = useCallback(() => {
+    if (turnIndex !== 0 || result || pendingWildCard || drawnPlayableCard) return;
     const { drawn, nextDraw, nextDiscard } = drawCardsSafely(1, drawPile, discardPile);
+    if (drawn.length === 0) return;
+
     soundFX.cardDeal();
+    const drawnCard = drawn[0];
     setDrawPile(nextDraw);
     setDiscardPile(nextDiscard);
-    setHands((prev) => prev.map((h, i) => (i === 0 ? [...h, ...drawn] : h)));
+    setHands((prev) => prev.map((h, i) => (i === 0 ? [...h, drawnCard] : h)));
+    setCalledLastCard(false);
+
+    const topCard = nextDiscard[nextDiscard.length - 1];
+    if (canPlayDraw4Card(drawnCard, topCard, activeColor)) {
+      // Authentic Draw-and-Play rule!
+      setDrawnPlayableCard(drawnCard);
+      setStatusText(`You drew ${drawnCard.label} — Play it now or Keep & Pass!`);
+      return;
+    }
+
     const nextTurn = (0 + direction + 4) % 4;
     setTurnIndex(nextTurn);
-    setStatusText(`You drew a card. ${players[nextTurn]?.shortName}'s turn...`);
-  };
+    setTurnTimer(TURN_SECONDS);
+    setStatusText(`No match drawn. ${players[nextTurn]?.shortName}'s turn...`);
+  }, [turnIndex, result, pendingWildCard, drawnPlayableCard, drawPile, discardPile, activeColor, direction, players]);
+
+  // User turn timer
+  useEffect(() => {
+    if (matching || result || turnIndex !== 0 || pendingWildCard) return;
+    const t = setInterval(() => {
+      setTurnTimer((prev) => {
+        if (prev <= 1) {
+          if (drawnPlayableCard) {
+            setDrawnPlayableCard(null);
+            setTurnIndex((0 + direction + 4) % 4);
+          } else {
+            handleUserDraw();
+          }
+          return TURN_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [matching, result, turnIndex, pendingWildCard, drawnPlayableCard, direction, handleUserDraw]);
 
   // Opponents turn loop
   useEffect(() => {
@@ -256,11 +323,9 @@ export default function Draw4Game({ game }) {
       const playable = hand.filter((c) => canPlayDraw4Card(c, topCard, activeColor));
 
       if (playable.length > 0) {
-        // Prefer non-wild action/number first, save wilds
         const nonWild = playable.filter((c) => c.color !== "wild");
         const pick = nonWild.length > 0 ? nonWild[0] : playable[0];
 
-        // Choose dominant color if playing a wild
         let chosenColor = "red";
         if (pick.color === "wild") {
           const counts = { red: 0, blue: 0, green: 0, yellow: 0 };
@@ -280,6 +345,7 @@ export default function Draw4Game({ game }) {
         );
         const nextTurn = (turnIndex + direction + 4) % 4;
         setTurnIndex(nextTurn);
+        setTurnTimer(TURN_SECONDS);
         setStatusText(
           nextTurn === 0
             ? `${players[turnIndex]?.shortName} drew a card — Your turn!`
@@ -287,7 +353,7 @@ export default function Draw4Game({ game }) {
         );
         if (nextTurn === 0) soundFX.turnAlert();
       }
-    }, 850);
+    }, 820);
 
     return () => clearTimeout(timer);
   }, [
@@ -305,6 +371,7 @@ export default function Draw4Game({ game }) {
   ]);
 
   const topDiscard = discardPile[discardPile.length - 1] || null;
+  const showLastCardBtn = turnIndex === 0 && hands[0]?.length === 2 && !calledLastCard;
 
   return (
     <GameShell
@@ -324,9 +391,9 @@ export default function Draw4Game({ game }) {
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-blue p-3 sm:p-5 gap-4">
+      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-blue p-2.5 sm:p-4 gap-3">
         {/* Opponents */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {players.slice(1).map((opp, idx) => {
             const pIdx = idx + 1;
             const active = turnIndex === pIdx;
@@ -334,7 +401,7 @@ export default function Draw4Game({ game }) {
             return (
               <div
                 key={opp.id}
-                className={`rounded-2xl bg-black/45 border px-2.5 py-2 flex items-center justify-between gap-2 ${
+                className={`rounded-2xl bg-black/50 border px-2.5 py-2 flex items-center justify-between gap-2 ${
                   active ? "border-amber-400 animate-turn-ring" : "border-white/10"
                 }`}
               >
@@ -359,9 +426,9 @@ export default function Draw4Game({ game }) {
           })}
         </div>
 
-        {/* Center Piles & Active Color */}
-        <div className="flex flex-col items-center justify-center gap-4 py-3">
-          <div className="flex items-center gap-3">
+        {/* Center Piles, Wild Picker & Draw-and-Play Prompt */}
+        <div className="flex flex-col items-center justify-center gap-3 py-2">
+          <div className="flex items-center gap-2.5">
             <span
               className={`rounded-full border px-3.5 py-1 text-xs font-black uppercase tracking-wider shadow ${COLOR_BADGES[activeColor]}`}
             >
@@ -380,29 +447,61 @@ export default function Draw4Game({ game }) {
             </span>
           </div>
 
-          <div className="flex items-center justify-center gap-8">
+          <div className="flex items-center justify-center gap-7">
             <div className="flex flex-col items-center gap-1">
               <span className="text-[10px] font-bold text-slate-300">
                 Draw ({drawPile.length})
               </span>
               <PlayingCard
                 faceDown
-                size="lg"
+                size="md"
                 onClick={handleUserDraw}
-                className={turnIndex === 0 ? "ring-2 ring-amber-400" : ""}
+                className={turnIndex === 0 && !drawnPlayableCard ? "ring-2 ring-amber-400" : ""}
               />
             </div>
+
             <div className="flex flex-col items-center gap-1">
               <span className="text-[10px] font-bold text-slate-300">Top Card</span>
               {topDiscard && (
-                <PlayingCard card={topDiscard} size="lg" animate="animate-play" />
+                <PlayingCard card={topDiscard} size="md" animate="animate-play" />
               )}
             </div>
           </div>
 
-          {/* Wild Color Picker Overlay */}
+          {/* Draw-and-Play Quick Prompt */}
+          {drawnPlayableCard && !pendingWildCard && (
+            <div className="rounded-2xl bg-black/85 border-2 border-emerald-400 p-3 flex flex-wrap items-center justify-center gap-3 animate-deal">
+              <span className="text-xs font-bold text-emerald-300">
+                Drawn card ({drawnPlayableCard.label}) is playable!
+              </span>
+              <button
+                onClick={() => {
+                  const c = drawnPlayableCard;
+                  setDrawnPlayableCard(null);
+                  if (c.color === "wild") setPendingWildCard(c);
+                  else executePlay(0, c);
+                }}
+                className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-black text-slate-950"
+              >
+                Play Now
+              </button>
+              <button
+                onClick={() => {
+                  setDrawnPlayableCard(null);
+                  const nextTurn = (0 + direction + 4) % 4;
+                  setTurnIndex(nextTurn);
+                  setTurnTimer(TURN_SECONDS);
+                }}
+                className="rounded-xl bg-white/10 hover:bg-white/20 px-3.5 py-1.5 text-xs font-bold text-white"
+              >
+                Keep & Pass
+              </button>
+            </div>
+          )}
+
+          {/* Wild Color Picker */}
           {pendingWildCard && (
-            <div className="rounded-2xl bg-black/85 border border-amber-400/60 p-4 text-center animate-deal">
+            <div className="rounded-2xl bg-black/90 border-2 border-amber-400 p-4 text-center animate-deal">
               <p className="text-xs font-black text-amber-300 mb-3">
                 Choose the Next Active Color
               </p>
@@ -425,26 +524,62 @@ export default function Draw4Game({ game }) {
           )}
         </div>
 
-        {/* User Hand */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between rounded-xl bg-black/45 border border-white/10 px-3.5 py-2 text-xs">
-            <span className="font-bold text-white">
-              {playerName} ({hands[0]?.length || 0} cards)
-            </span>
-            <button
-              onClick={handleUserDraw}
-              disabled={turnIndex !== 0 || !!pendingWildCard}
-              className="inline-flex items-center gap-1 rounded-lg gk-btn-gold disabled:opacity-40 px-3 py-1 text-xs font-black"
-            >
-              <PlusCircle className="h-3.5 w-3.5" />
-              Draw Card
-            </button>
+        {/* User Controls & Hand */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">
+                {playerName} ({hands[0]?.length || 0} cards)
+              </span>
+              {turnIndex === 0 && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
+                    turnTimer <= 6
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-amber-400/20 text-amber-300"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" /> {turnTimer}s
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {showLastCardBtn && (
+                <button
+                  onClick={() => {
+                    soundFX.winFanfare();
+                    setCalledLastCard(true);
+                    setStatusText("LAST CARD Called! Play your second-last card safely.");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg gk-btn-primary px-3 py-1 text-xs font-black text-white animate-bounce"
+                >
+                  <BellRing className="h-3.5 w-3.5" />
+                  CALL LAST!
+                </button>
+              )}
+              {calledLastCard && (
+                <span className="rounded-lg bg-emerald-500/20 border border-emerald-400 px-2.5 py-1 text-[10px] font-black text-emerald-300">
+                  LAST CALLED ✓
+                </span>
+              )}
+              <button
+                onClick={handleUserDraw}
+                disabled={turnIndex !== 0 || !!pendingWildCard || !!drawnPlayableCard}
+                className="inline-flex items-center gap-1 rounded-lg gk-btn-gold disabled:opacity-35 px-3 py-1 text-xs font-black"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                Draw
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 min-h-[100px]">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 min-h-[96px]">
             {(hands[0] || []).map((card) => {
               const valid =
-                turnIndex === 0 && canPlayDraw4Card(card, topDiscard, activeColor);
+                turnIndex === 0 &&
+                !drawnPlayableCard &&
+                canPlayDraw4Card(card, topDiscard, activeColor);
               return (
                 <PlayingCard
                   key={card.id}
