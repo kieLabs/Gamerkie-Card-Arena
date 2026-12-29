@@ -1,13 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { SkipForward } from "lucide-react";
+import { Clock, SkipForward } from "lucide-react";
 import GameShell from "@/components/GameShell";
 import MatchmakingModal from "@/components/MatchmakingModal";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
-import { SUITS, SUIT_SYMBOLS, createDeck, shuffleDeck } from "@/lib/cardEngine";
+import { SUIT_SYMBOLS, createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
+
+const TURN_SECONDS = 20;
 
 const BS_VAL = {
   A: 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7,
@@ -19,6 +21,18 @@ const VAL_TO_RANK = {
   8: "8", 9: "9", 10: "10", 11: "J", 12: "Q", 13: "K",
 };
 
+const ALL_VALS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+
+function makeMiniCard(suit, val) {
+  return {
+    id: `lane-${suit}-${val}`,
+    suit,
+    rank: VAL_TO_RANK[val],
+    value: val,
+    color: suit === "hearts" || suit === "diamonds" ? "red" : "black",
+  };
+}
+
 function sortBadamHand(hand) {
   const order = { hearts: 0, spades: 1, diamonds: 2, clubs: 3 };
   return [...hand].sort(
@@ -27,7 +41,6 @@ function sortBadamHand(hand) {
 }
 
 function getPlayableBadamCards(hand, board) {
-  // First move of the game MUST be 7 of Hearts
   if (!board.hearts) {
     return hand.filter((c) => c.suit === "hearts" && c.rank === "7");
   }
@@ -52,6 +65,7 @@ export default function BadamSattiGame({ game }) {
     clubs: null,
   });
   const [turnIndex, setTurnIndex] = useState(0);
+  const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [statusText, setStatusText] = useState("Matching Badam Satti table...");
   const [result, setResult] = useState(null);
 
@@ -66,7 +80,6 @@ export default function BadamSattiGame({ game }) {
         sortBadamHand(deck.slice(39, 52)),
       ];
 
-      // Find who holds the 7 of Hearts (Badam Satti)
       const starter = dealt.findIndex((h) =>
         h.some((c) => c.suit === "hearts" && c.rank === "7")
       );
@@ -86,11 +99,12 @@ export default function BadamSattiGame({ game }) {
       setHands(dealt);
       setBoard({ hearts: null, spades: null, diamonds: null, clubs: null });
       setTurnIndex(starter >= 0 ? starter : 0);
+      setTurnTimer(TURN_SECONDS);
       setResult(null);
       setStatusText(
         starter === 0
-          ? "You hold 7♥ (Badam Satti)! Play 7♥ to start the table."
-          : `${list[starter]?.shortName} holds 7♥ and starts the game...`
+          ? "You hold 7♥ (Badam Satti)! Play 7♥ to unlock the table."
+          : `${list[starter]?.shortName} holds 7♥ and opens the sequence...`
       );
       soundFX.cardDeal();
     },
@@ -137,7 +151,6 @@ export default function BadamSattiGame({ game }) {
       setBoard(nextBoard);
       setHands(nextHands);
 
-      // Check immediate empty-hand victory
       if (nextHands[pIdx].length === 0) {
         const userWon = pIdx === 0;
         if (userWon) {
@@ -165,10 +178,10 @@ export default function BadamSattiGame({ game }) {
 
         setResult({
           won: userWon,
-          title: userWon ? "Badam Satti Winner!" : `${players[pIdx]?.name} Cleared First`,
+          title: userWon ? "Badam Satti Champion!" : `${players[pIdx]?.name} Cleared First`,
           subtitle: userWon
             ? "You emptied all 13 cards first!"
-            : "Another player finished their sequence first.",
+            : "Another player completed their sequence first.",
           coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
           scoreboard: ranked,
         });
@@ -177,6 +190,7 @@ export default function BadamSattiGame({ game }) {
 
       const nextTurn = (pIdx + 1) % 4;
       setTurnIndex(nextTurn);
+      setTurnTimer(TURN_SECONDS);
       if (nextTurn === 0) {
         soundFX.turnAlert();
         setStatusText(
@@ -196,6 +210,7 @@ export default function BadamSattiGame({ game }) {
       soundFX.chipClick();
       const nextTurn = (pIdx + 1) % 4;
       setTurnIndex(nextTurn);
+      setTurnTimer(TURN_SECONDS);
       setStatusText(
         nextTurn === 0
           ? `${players[pIdx]?.shortName} passed — Your turn!`
@@ -206,7 +221,23 @@ export default function BadamSattiGame({ game }) {
     [players]
   );
 
-  // Opponents smooth turn loop
+  // User turn timer
+  useEffect(() => {
+    if (matching || result || turnIndex !== 0) return;
+    const t = setInterval(() => {
+      setTurnTimer((prev) => {
+        if (prev <= 1) {
+          if (legalUserCards.length > 0) executePlay(0, legalUserCards[0]);
+          else handlePass(0);
+          return TURN_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [matching, result, turnIndex, legalUserCards, executePlay, handlePass]);
+
+  // Opponents turn loop
   useEffect(() => {
     if (matching || result || turnIndex === 0) return;
 
@@ -217,7 +248,6 @@ export default function BadamSattiGame({ game }) {
         handlePass(turnIndex);
         return;
       }
-      // Smart tactical pick: prefer cards farthest from 7 or suits with many cards
       const suitCount = { hearts: 0, spades: 0, diamonds: 0, clubs: 0 };
       hand.forEach((c) => suitCount[c.suit]++);
       const pick = [...playable].sort(
@@ -227,7 +257,7 @@ export default function BadamSattiGame({ game }) {
           (Math.abs(BS_VAL[a.rank] - 7) + suitCount[a.suit])
       )[0];
       executePlay(turnIndex, pick);
-    }, 760);
+    }, 740);
 
     return () => clearTimeout(timer);
   }, [matching, result, turnIndex, hands, board, executePlay, handlePass]);
@@ -250,16 +280,16 @@ export default function BadamSattiGame({ game }) {
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-3 sm:p-5 gap-4">
+      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
         {/* Opponents */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {players.slice(1).map((opp, idx) => {
             const pIdx = idx + 1;
             const active = turnIndex === pIdx;
             return (
               <div
                 key={opp.id}
-                className={`rounded-2xl bg-black/45 border px-2.5 py-2 flex items-center gap-2 ${
+                className={`rounded-2xl bg-black/50 border px-2.5 py-1.5 flex items-center gap-2 ${
                   active ? "border-amber-400 animate-turn-ring" : "border-white/10"
                 }`}
               >
@@ -270,76 +300,116 @@ export default function BadamSattiGame({ game }) {
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-white">{opp.shortName}</p>
-                  <p className="text-[10px] text-amber-300">{hands[pIdx]?.length || 0} cards left</p>
+                  <p className="text-[10px] text-amber-300">
+                    {hands[pIdx]?.length || 0} cards
+                  </p>
                 </div>
               </div>
             );
           })}
         </div>
 
-        {/* 4-Suit Expanding Sequence Lanes */}
-        <div className="rounded-2xl bg-black/35 border border-white/10 p-3 sm:p-4 space-y-2.5">
+        {/* Visual 4-Suit Sequence Board (Real Cards + 13-Rank Live Track) */}
+        <div className="rounded-2xl bg-black/40 border border-white/10 p-2.5 sm:p-3.5 space-y-2">
           {["hearts", "spades", "diamonds", "clubs"].map((suit) => {
             const row = board[suit];
             const isRed = suit === "hearts" || suit === "diamonds";
             return (
               <div
                 key={suit}
-                className="flex items-center justify-between gap-2 rounded-xl bg-black/30 border border-white/10 px-3 py-2"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/10 px-2.5 py-2"
               >
-                <div className="flex items-center gap-2 w-20 shrink-0">
+                {/* Left: Suit Crest + Visual Low/7/High Cards */}
+                <div className="flex items-center gap-2 shrink-0">
                   <span
-                    className={`h-7 w-7 rounded-lg bg-white flex items-center justify-center text-lg font-black ${
+                    className={`h-8 w-8 rounded-lg bg-white flex items-center justify-center text-xl font-black shadow ${
                       isRed ? "text-rose-600" : "text-slate-900"
                     }`}
                   >
                     {SUIT_SYMBOLS[suit]}
                   </span>
-                  <span className="text-[11px] font-bold uppercase text-slate-200 hidden sm:inline">
-                    {suit}
-                  </span>
+
+                  {row ? (
+                    <div className="flex items-center gap-1.5">
+                      {row.low < 7 ? (
+                        <PlayingCard card={makeMiniCard(suit, row.low)} size="xs" />
+                      ) : (
+                        <div className="w-10 h-14 rounded-md border border-dashed border-white/15 flex items-center justify-center text-[9px] text-slate-400">
+                          6↓
+                        </div>
+                      )}
+                      <PlayingCard
+                        card={makeMiniCard(suit, 7)}
+                        size="xs"
+                        className="ring-2 ring-amber-400"
+                      />
+                      {row.high > 7 ? (
+                        <PlayingCard card={makeMiniCard(suit, row.high)} size="xs" />
+                      ) : (
+                        <div className="w-10 h-14 rounded-md border border-dashed border-white/15 flex items-center justify-center text-[9px] text-slate-400">
+                          8↑
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 italic pl-1">
+                      Needs 7{SUIT_SYMBOLS[suit]} to open
+                    </span>
+                  )}
                 </div>
 
-                {row ? (
-                  <div className="flex-1 flex items-center justify-center gap-2 sm:gap-4 text-xs">
-                    <div className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 font-mono font-bold text-sky-300">
-                      Low: {VAL_TO_RANK[row.low]}
-                      {SUIT_SYMBOLS[suit]}
-                      {row.low > 1 && (
-                        <span className="text-[10px] text-slate-400 ml-1">
-                          (next {VAL_TO_RANK[row.low - 1]})
-                        </span>
-                      )}
-                    </div>
-                    <span className="rounded-full bg-amber-400 text-slate-950 font-black px-2.5 py-0.5">
-                      7{SUIT_SYMBOLS[suit]}
-                    </span>
-                    <div className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 font-mono font-bold text-emerald-300">
-                      High: {VAL_TO_RANK[row.high]}
-                      {SUIT_SYMBOLS[suit]}
-                      {row.high < 13 && (
-                        <span className="text-[10px] text-slate-400 ml-1">
-                          (next {VAL_TO_RANK[row.high + 1]})
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex-1 text-center text-xs text-slate-400 italic">
-                    Waiting for 7{SUIT_SYMBOLS[suit]} to unlock lane
-                  </div>
-                )}
+                {/* Right: 13-Rank Live Progress Pills (A..K) */}
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                  {ALL_VALS.map((v) => {
+                    const placed = row && v >= row.low && v <= row.high;
+                    const isNextOpen =
+                      (!row && v === 7 && (suit === "hearts" || !!board.hearts)) ||
+                      (row && (v === row.low - 1 || v === row.high + 1));
+                    return (
+                      <span
+                        key={v}
+                        className={`h-6 w-6 rounded-md text-[10px] font-black flex items-center justify-center shrink-0 transition ${
+                          placed
+                            ? v === 7
+                              ? "bg-amber-400 text-slate-950"
+                              : isRed
+                              ? "bg-rose-600 text-white"
+                              : "bg-slate-200 text-slate-950"
+                            : isNextOpen
+                            ? "border border-amber-400 text-amber-300 bg-amber-400/10"
+                            : "bg-white/5 text-slate-500"
+                        }`}
+                      >
+                        {VAL_TO_RANK[v]}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             );
           })}
         </div>
 
         {/* User Controls & Hand */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between rounded-xl bg-black/45 border border-white/10 px-3.5 py-2 text-xs">
-            <span className="font-bold text-white">
-              {playerName} ({hands[0]?.length || 0} cards)
-            </span>
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">
+                {playerName} ({hands[0]?.length || 0} cards)
+              </span>
+              {turnIndex === 0 && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
+                    turnTimer <= 6
+                      ? "bg-rose-600 text-white animate-pulse"
+                      : "bg-amber-400/20 text-amber-300"
+                  }`}
+                >
+                  <Clock className="h-3 w-3" /> {turnTimer}s
+                </span>
+              )}
+            </div>
+
             {turnIndex === 0 && legalUserCards.length === 0 ? (
               <button
                 onClick={() => handlePass(0)}
@@ -351,13 +421,13 @@ export default function BadamSattiGame({ game }) {
             ) : (
               <span className="text-amber-300 font-semibold">
                 {turnIndex === 0
-                  ? `${legalUserCards.length} playable card(s) highlighted`
+                  ? `${legalUserCards.length} valid card(s) highlighted`
                   : "Waiting for opponent..."}
               </span>
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-center -space-x-3 sm:-space-x-4 pt-1 pb-1 min-h-[96px]">
+          <div className="flex flex-wrap items-center justify-center -space-x-3 sm:-space-x-4 pt-1 pb-1 min-h-[92px]">
             {hands[0].map((card) => {
               const valid = legalIds.has(card.id);
               return (
