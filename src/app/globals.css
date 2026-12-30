@@ -30,16 +30,16 @@ body {
 .gk-felt-table {
   background: radial-gradient(ellipse at center, #146c43 0%, #0d4a2f 55%, #052014 100%);
   box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.75), 0 12px 40px rgba(0, 0, 0, 0.65);
-  border: 6px solid #2b1810;
+  border: 5px solid #2b1810;
 }
 
 .gk-felt-blue {
   background: radial-gradient(ellipse at center, #164e63 0%, #0c3547 55%, #051821 100%);
   box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.75), 0 12px 40px rgba(0, 0, 0, 0.65);
-  border: 6px solid #1e1b2e;
+  border: 5px solid #1e1b2e;
 }
 
-/* Crimson Esports Header & Buttons */
+/* Crimson Esports Buttons */
 .gk-btn-primary {
   background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%);
   box-shadow: 0 4px 16px rgba(225, 29, 72, 0.4);
@@ -61,11 +61,11 @@ body {
   box-shadow: 0 4px 15px rgba(245, 158, 11, 0.35);
 }
 
-/* GPU-Accelerated Card Animations (Zero Lag) */
+/* GPU-Accelerated Card Animations */
 @keyframes gkDealIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, -45px, 0) scale(0.75) rotate(-8deg);
+    transform: translate3d(0, -35px, 0) scale(0.8) rotate(-6deg);
   }
   100% {
     opacity: 1;
@@ -75,8 +75,8 @@ body {
 
 @keyframes gkCardPlay {
   0% {
-    opacity: 0.6;
-    transform: translate3d(0, 35px, 0) scale(1.12);
+    opacity: 0.65;
+    transform: translate3d(0, 26px, 0) scale(1.1);
   }
   100% {
     opacity: 1;
@@ -89,7 +89,7 @@ body {
     box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.7);
   }
   70% {
-    box-shadow: 0 0 0 12px rgba(251, 191, 36, 0);
+    box-shadow: 0 0 0 10px rgba(251, 191, 36, 0);
   }
   100% {
     box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
@@ -97,12 +97,12 @@ body {
 }
 
 .animate-deal {
-  animation: gkDealIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: gkDealIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
 .animate-play {
-  animation: gkCardPlay 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: gkCardPlay 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
@@ -117,4 +117,118 @@ body {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* ========================================================
+   ALL 15 GAMES: SINGLE-LINE CARDS + FIXED SCREEN FIT RULES
+   ======================================================== */
+
+/* 1. Force every player hand (direct cards or badge-wrapped cards) into ONE single line */
+.gk-arena-stage .flex-wrap:has(> .gk-card),
+.gk-arena-stage .flex-wrap:has(> .relative > .gk-card) {
+  flex-wrap: nowrap !important;
+  justify-content: flex-start !important;
+  align-items: flex-end !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  gap: 0 !important;
+  padding: 18px 8px 4px 8px !important;
+  min-height: 84px !important;
+  width: 100% !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gk-arena-stage .flex-wrap:has(> .gk-card)::-webkit-scrollbar,
+.gk-arena-stage .flex-wrap:has(> .relative > .gk-card)::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* Safe centering: centers cards when they fit, zero left-clipping if swiping */
+.gk-arena-stage .flex-wrap:has(> .gk-card) > *:first-child,
+.gk-arena-stage .flex-wrap:has(> .relative > .gk-card) > *:first-child {
+  margin-left: auto !important;
+}
+.gk-arena-stage .flex-wrap:has(> .gk-card) > *:last-child,
+.gk-arena-stage .flex-wrap:has(> .relative > .gk-card) > *:last-child {
+  margin-right: auto !important;
+}
+
+/* Tight neat overlap so all 13 cards stay on ONE line on mobile */
+@media (max-width: 639px) {
+  .gk-arena-stage .flex-wrap:has(> .gk-card) > *:not(:first-child),
+  .gk-arena-stage .flex-wrap:has(> .relative > .gk-card) > *:not(:first-child) {
+    margin-left: -20px !important;
+  }
+}
+
+@media (min-width: 640px) {
+  .gk-arena-stage .flex-wrap:has(> .gk-card) > *:not(:first-child),
+  .gk-arena-stage .flex-wrap:has(> .relative > .gk-card) > *:not(:first-child) {
+    margin-left: -16px !important;
+  }
+}
+
+/* 2. Force Rummy hand groups into ONE single line (never 2 rows) */
+.gk-arena-stage .flex-wrap.items-end:has(> div > div > .gk-card) {
+  flex-wrap: nowrap !important;
+  justify-content: flex-start !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  gap: 6px !important;
+  padding: 16px 6px 4px 6px !important;
+  min-height: 92px !important;
+  width: 100% !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gk-arena-stage .flex-wrap.items-end:has(> div > div > .gk-card)::-webkit-scrollbar {
+  display: none !important;
+}
+
+.gk-arena-stage .flex-wrap.items-end:has(> div > div > .gk-card) > *:first-child {
+  margin-left: auto !important;
+}
+.gk-arena-stage .flex-wrap.items-end:has(> div > div > .gk-card) > *:last-child {
+  margin-right: auto !important;
+}
+.gk-arena-stage .flex-wrap.items-end:has(> div > div > .gk-card) > div {
+  flex-shrink: 0 !important;
+}
+.gk-arena-stage .flex-wrap.items-end:has(> div > div > .gk-card) .gk-card:not(:first-child) {
+  margin-left: -22px !important;
+}
+
+/* 3. Compact felt padding & center areas so ALL 15 games fit mobile viewport with ZERO vertical scroll */
+@media (max-width: 768px), (max-height: 760px) {
+  .gk-arena-stage .gk-felt-table,
+  .gk-arena-stage .gk-felt-blue {
+    border-width: 3px !important;
+    border-radius: 1.15rem !important;
+    padding: 8px !important;
+    gap: 6px !important;
+  }
+
+  .gk-arena-stage .min-h-\[245px\],
+  .gk-arena-stage .min-h-\[225px\],
+  .gk-arena-stage .min-h-\[210px\],
+  .gk-arena-stage .min-h-\[200px\],
+  .gk-arena-stage .min-h-\[195px\] {
+    min-height: 132px !important;
+  }
+
+  .gk-arena-stage .min-h-\[175px\],
+  .gk-arena-stage .min-h-\[160px\] {
+    min-height: 108px !important;
+  }
+}
+
+/* Extra-compact spacing in mobile Landscape mode */
+@media (orientation: landscape) and (max-height: 520px) {
+  .gk-arena-stage .gk-felt-table,
+  .gk-arena-stage .gk-felt-blue {
+    padding: 6px 10px !important;
+    gap: 4px !important;
+  }
 }
