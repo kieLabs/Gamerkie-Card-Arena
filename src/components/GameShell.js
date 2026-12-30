@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -39,64 +39,6 @@ export default function GameShell({
   const [showEmotes, setShowEmotes] = useState(false);
   const [activeToast, setActiveToast] = useState("");
 
-  // Auto-Fit Viewport Refs & Scale (Zero Vertical Scroll on Any Mobile Screen)
-  const stageRef = useRef(null);
-  const contentRef = useRef(null);
-  const [fitScale, setFitScale] = useState(1);
-
-  const recomputeFit = useCallback(() => {
-    const stage = stageRef.current;
-    const content = contentRef.current;
-    if (!stage || !content) return;
-
-    const availH = stage.clientHeight - 4;
-    const availW = stage.clientWidth - 4;
-    if (availH <= 0 || availW <= 0) return;
-
-    // offsetHeight / scrollHeight report unscaled natural layout dimensions
-    const naturalH = Math.max(content.offsetHeight, content.scrollHeight);
-    const naturalW = Math.max(content.offsetWidth, content.scrollWidth);
-
-    if (naturalH > availH + 2 || naturalW > availW + 2) {
-      const sH = availH / naturalH;
-      const sW = availW / naturalW;
-      const next = Math.max(0.58, Math.min(1, sH, sW));
-      setFitScale((prev) => (Math.abs(prev - next) > 0.01 ? next : prev));
-    } else {
-      setFitScale((prev) => (prev !== 1 ? 1 : prev));
-    }
-  }, []);
-
-  useEffect(() => {
-    let rafId = null;
-    const scheduleFit = () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(recomputeFit);
-    };
-
-    scheduleFit();
-
-    const ro = new ResizeObserver(scheduleFit);
-    if (stageRef.current) ro.observe(stageRef.current);
-    if (contentRef.current) ro.observe(contentRef.current);
-
-    const mo = new MutationObserver(scheduleFit);
-    if (contentRef.current) {
-      mo.observe(contentRef.current, { childList: true, subtree: true });
-    }
-
-    window.addEventListener("resize", scheduleFit);
-    window.addEventListener("orientationchange", scheduleFit);
-
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      ro.disconnect();
-      mo.disconnect();
-      window.removeEventListener("resize", scheduleFit);
-      window.removeEventListener("orientationchange", scheduleFit);
-    };
-  }, [recomputeFit]);
-
   useEffect(() => {
     const onFsChange = () => {
       const fs = !!(
@@ -106,7 +48,6 @@ export default function GameShell({
       );
       setIsFullscreen(fs);
       if (!fs) setIsLandscapeMode(false);
-      setTimeout(recomputeFit, 120);
     };
     document.addEventListener("fullscreenchange", onFsChange);
     document.addEventListener("webkitfullscreenchange", onFsChange);
@@ -114,7 +55,7 @@ export default function GameShell({
       document.removeEventListener("fullscreenchange", onFsChange);
       document.removeEventListener("webkitfullscreenchange", onFsChange);
     };
-  }, [recomputeFit]);
+  }, []);
 
   const enterFullscreen = async () => {
     const el = document.documentElement;
@@ -175,8 +116,8 @@ export default function GameShell({
 
     setIsLandscapeMode(true);
     if (!locked) {
-      setOrientationTip("Phone ko sideways rotate karein — Auto-Fit active hai!");
-      setTimeout(() => setOrientationTip(""), 3200);
+      setOrientationTip("Phone ko sideways (Landscape) rotate karein!");
+      setTimeout(() => setOrientationTip(""), 3000);
     }
   };
 
@@ -192,11 +133,10 @@ export default function GameShell({
       {/* Compact Pro Arena Top HUD */}
       <header className="shrink-0 z-30 border-b border-rose-500/25 bg-gradient-to-r from-[#1c0916] via-[#130710] to-[#1c0916]">
         <div className="mx-auto max-w-7xl px-2 sm:px-3 py-1.5 flex items-center justify-between gap-1.5">
-          {/* Left: Back + Title + Status */}
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <Link
               href="/"
-              className="inline-flex items-center justify-center h-8 w-8 rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-rose-600 hover:border-rose-500 transition shrink-0"
+              className="inline-flex items-center justify-center h-8 w-8 rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-rose-600 transition shrink-0"
               title="Back to Lobby"
             >
               <ArrowLeft className="h-4 w-4" />
@@ -220,7 +160,6 @@ export default function GameShell({
             </div>
           </div>
 
-          {/* Right HUD Controls */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {headerExtra}
 
@@ -305,32 +244,15 @@ export default function GameShell({
         </div>
       </header>
 
-      {/* Emote / Orientation Toast */}
       {(orientationTip || activeToast) && (
         <div className="fixed top-12 left-1/2 -translate-x-1/2 z-40 rounded-full bg-black/90 border border-amber-400/60 px-4 py-1 text-xs font-black text-amber-300 shadow-xl animate-deal">
           {activeToast || orientationTip}
         </div>
       )}
 
-      {/* Fixed-Viewport Auto-Fit Table Stage (ZERO Vertical Scroll!) */}
-      <main
-        ref={stageRef}
-        className="gk-arena-stage flex-1 relative w-full overflow-hidden flex justify-center items-start px-1.5 sm:px-3 py-1.5"
-      >
-        <div
-          ref={contentRef}
-          style={
-            fitScale < 0.995
-              ? {
-                  transform: `scale(${fitScale})`,
-                  transformOrigin: "top center",
-                }
-              : undefined
-          }
-          className="w-full max-w-6xl min-h-full flex flex-col"
-        >
-          {children}
-        </div>
+      {/* Fixed-Viewport Full-Width Table Stage */}
+      <main className="gk-arena-stage flex-1 min-h-0 w-full mx-auto max-w-6xl px-1.5 sm:px-3 py-1.5 flex flex-col overflow-hidden">
+        {children}
       </main>
 
       {/* How to Play Modal */}
