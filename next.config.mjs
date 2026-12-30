@@ -1,13 +1,10 @@
 /** @type {import('next').NextConfig} */
 const isProd = process.env.NODE_ENV === "production";
 
-const REPO_BASE_PATH = isProd ? "/Gamerkie-Card-Arena" : "";
-
 const nextConfig = {
   output: "export",
   trailingSlash: true,
-  basePath: REPO_BASE_PATH,
-  assetPrefix: REPO_BASE_PATH,
+  basePath: isProd ? "/Gamerkie-Card-Arena" : "",
   images: {
     unoptimized: true,
   },
