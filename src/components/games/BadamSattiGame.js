@@ -1,13 +1,50 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Clock, SkipForward } from "lucide-react";
+import { ArrowRight, Clock, SkipForward } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
+import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import { SUIT_SYMBOLS, createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
+
+const BADAM_MODES = [
+  {
+    id: "quick1",
+    name: "Quick 1 Round",
+    tag: "1R • Fast",
+    desc: "Open with 7♥ and clear all 13 cards first to win instantly!",
+    entryCoins: 150,
+    prizeCoins: 540,
+    opponents: 3,
+    rounds: 1,
+    pointLimit: 0,
+  },
+  {
+    id: "race3",
+    name: "3-Round Points",
+    tag: "3R • Strategy",
+    desc: "Remaining card values (A=1..K=13) add up over 3 rounds. Lowest wins!",
+    entryCoins: 250,
+    prizeCoins: 900,
+    opponents: 3,
+    rounds: 3,
+    pointLimit: 0,
+  },
+  {
+    id: "ko50",
+    name: "50-Pt Knockout",
+    tag: "Survival",
+    desc: "Keep your penalty points lowest! Match ends when anyone reaches 50+ pts.",
+    entryCoins: 300,
+    prizeCoins: 1080,
+    opponents: 3,
+    rounds: 99,
+    pointLimit: 50,
+  },
+];
 
 const TURN_SECONDS = 20;
 
@@ -22,16 +59,6 @@ const VAL_TO_RANK = {
 };
 
 const ALL_VALS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-
-function makeMiniCard(suit, val) {
-  return {
-    id: `lane-${suit}-${val}`,
-    suit,
-    rank: VAL_TO_RANK[val],
-    value: val,
-    color: suit === "hearts" || suit === "diamonds" ? "red" : "black",
-  };
-}
 
 function sortBadamHand(hand) {
   const order = { hearts: 0, spades: 1, diamonds: 2, clubs: 3 };
@@ -55,8 +82,12 @@ function getPlayableBadamCards(hand, board) {
 export default function BadamSattiGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(BADAM_MODES[0]);
   const [players, setPlayers] = useState([]);
+  const [round, setRound] = useState(1);
+  const [phase, setPhase] = useState("PLAYING"); // PLAYING | ROUND_SUMMARY
+
   const [hands, setHands] = useState([[], [], [], []]);
   const [board, setBoard] = useState({
     hearts: null,
@@ -64,25 +95,43 @@ export default function BadamSattiGame({ game }) {
     diamonds: null,
     clubs: null,
   });
+  const [totalPenaltyPts, setTotalPenaltyPts] = useState([0, 0, 0, 0]);
+  const [lastRoundPts, setLastRoundPts] = useState([0, 0, 0, 0]);
+  const [roundWinnerName, setRoundWinnerName] = useState("");
   const [turnIndex, setTurnIndex] = useState(0);
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
-  const [statusText, setStatusText] = useState("Matching Badam Satti table...");
+  const [statusText, setStatusText] = useState("Choose a Badam Satti mode...");
   const [result, setResult] = useState(null);
 
-  const startDeal = useCallback(
-    (opps) => {
-      deductCoins(game.entryCoins);
-      const deck = shuffleDeck(createDeck(Date.now()));
-      const dealt = [
-        sortBadamHand(deck.slice(0, 13)),
-        sortBadamHand(deck.slice(13, 26)),
-        sortBadamHand(deck.slice(26, 39)),
-        sortBadamHand(deck.slice(39, 52)),
-      ];
+  const dealRound = useCallback((rNum, tablePlayers) => {
+    const deck = shuffleDeck(createDeck(Date.now() + rNum * 53));
+    const dealt = [
+      sortBadamHand(deck.slice(0, 13)),
+      sortBadamHand(deck.slice(13, 26)),
+      sortBadamHand(deck.slice(26, 39)),
+      sortBadamHand(deck.slice(39, 52)),
+    ];
+    const starter = dealt.findIndex((h) =>
+      h.some((c) => c.suit === "hearts" && c.rank === "7")
+    );
 
-      const starter = dealt.findIndex((h) =>
-        h.some((c) => c.suit === "hearts" && c.rank === "7")
-      );
+    setHands(dealt);
+    setBoard({ hearts: null, spades: null, diamonds: null, clubs: null });
+    setRound(rNum);
+    setPhase("PLAYING");
+    setTurnIndex(starter >= 0 ? starter : 0);
+    setTurnTimer(TURN_SECONDS);
+    setStatusText(
+      starter === 0
+        ? `Round ${rNum}: You hold 7♥! Play 7♥ to unlock the board.`
+        : `Round ${rNum}: ${tablePlayers[starter]?.shortName} opens with 7♥...`
+    );
+    soundFX.cardDeal();
+  }, []);
+
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
       const list = [
         {
           id: "user",
@@ -92,37 +141,23 @@ export default function BadamSattiGame({ game }) {
           avatarColor: "from-amber-400 to-rose-600",
           isUser: true,
         },
-        ...opps,
+        ...opponents,
       ];
-
+      setActiveMode(mode);
       setPlayers(list);
-      setHands(dealt);
-      setBoard({ hearts: null, spades: null, diamonds: null, clubs: null });
-      setTurnIndex(starter >= 0 ? starter : 0);
-      setTurnTimer(TURN_SECONDS);
+      setTotalPenaltyPts([0, 0, 0, 0]);
+      setLastRoundPts([0, 0, 0, 0]);
       setResult(null);
-      setStatusText(
-        starter === 0
-          ? "You hold 7♥ (Badam Satti)! Play 7♥ to unlock the table."
-          : `${list[starter]?.shortName} holds 7♥ and opens the sequence...`
-      );
-      soundFX.cardDeal();
+      setSetupOpen(false);
+      dealRound(1, list);
     },
-    [deductCoins, game.entryCoins, playerName]
-  );
-
-  const handleMatched = useCallback(
-    (opps) => {
-      setMatching(false);
-      startDeal(opps);
-    },
-    [startDeal]
+    [deductCoins, playerName, dealRound]
   );
 
   const legalUserCards = useMemo(() => {
-    if (matching || result || turnIndex !== 0) return [];
+    if (setupOpen || result || phase !== "PLAYING" || turnIndex !== 0) return [];
     return getPlayableBadamCards(hands[0], board);
-  }, [matching, result, turnIndex, hands, board]);
+  }, [setupOpen, result, phase, turnIndex, hands, board]);
 
   const legalIds = useMemo(
     () => new Set(legalUserCards.map((c) => c.id)),
@@ -151,40 +186,68 @@ export default function BadamSattiGame({ game }) {
       setBoard(nextBoard);
       setHands(nextHands);
 
+      // Round Finished when any player empties their hand!
       if (nextHands[pIdx].length === 0) {
-        const userWon = pIdx === 0;
-        if (userWon) {
-          soundFX.winFanfare();
-          recordMatch({ won: true, coinDelta: game.prizeCoins });
-        } else {
-          soundFX.loseTone();
-          recordMatch({ won: false, coinDelta: 0 });
-        }
+        const roundPts = nextHands.map((h) =>
+          h.reduce((sum, c) => sum + BS_VAL[c.rank], 0)
+        );
+        const nextTotals = totalPenaltyPts.map((tot, i) => tot + roundPts[i]);
+        setLastRoundPts(roundPts);
+        setTotalPenaltyPts(nextTotals);
+        setRoundWinnerName(players[pIdx]?.name || "Winner");
 
-        const ranked = players
-          .map((p, i) => {
-            const pts = nextHands[i].reduce((sum, c) => sum + BS_VAL[c.rank], 0);
-            return {
+        const hitPointLimit =
+          activeMode.pointLimit > 0 &&
+          nextTotals.some((pt) => pt >= activeMode.pointLimit);
+        const matchDone = round >= activeMode.rounds || hitPointLimit;
+
+        if (matchDone) {
+          const ranked = players
+            .map((p, i) => ({
               name: p.name,
               score:
-                nextHands[i].length === 0
-                  ? "0 cards (Winner)"
-                  : `${nextHands[i].length} cards (${pts} pts)`,
-              raw: pts,
+                activeMode.rounds === 1 && activeMode.pointLimit === 0
+                  ? nextHands[i].length === 0
+                    ? "0 pts (Winner)"
+                    : `${roundPts[i]} pts`
+                  : `${nextTotals[i]} pts`,
+              raw: nextTotals[i],
               isUser: p.isUser,
-            };
-          })
-          .sort((a, b) => a.raw - b.raw);
+            }))
+            .sort((a, b) => a.raw - b.raw);
 
-        setResult({
-          won: userWon,
-          title: userWon ? "Badam Satti Champion!" : `${players[pIdx]?.name} Cleared First`,
-          subtitle: userWon
-            ? "You emptied all 13 cards first!"
-            : "Another player completed their sequence first.",
-          coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
-          scoreboard: ranked,
-        });
+          const userWon =
+            activeMode.rounds === 1 && activeMode.pointLimit === 0
+              ? pIdx === 0
+              : ranked[0].isUser;
+
+          if (userWon) {
+            soundFX.winFanfare();
+            recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
+          } else {
+            soundFX.loseTone();
+            recordMatch({ won: false, coinDelta: 0 });
+          }
+
+          setResult({
+            won: userWon,
+            title: userWon
+              ? "Badam Satti Champion!"
+              : `${ranked[0].name} Won`,
+            subtitle: userWon
+              ? `Finished #1 in ${activeMode.name} (${nextTotals[0]} pts)!`
+              : `Lowest total score won (${ranked[0].score}).`,
+            coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
+            scoreboard: ranked,
+          });
+        } else {
+          if (pIdx === 0) soundFX.winFanfare();
+          else soundFX.chipClick();
+          setPhase("ROUND_SUMMARY");
+          setStatusText(
+            `${players[pIdx]?.shortName} cleared Round ${round}! Check cumulative points.`
+          );
+        }
         return;
       }
 
@@ -202,7 +265,7 @@ export default function BadamSattiGame({ game }) {
         );
       }
     },
-    [board, hands, players, game.entryCoins, game.prizeCoins, recordMatch]
+    [board, hands, totalPenaltyPts, players, activeMode, round, recordMatch]
   );
 
   const handlePass = useCallback(
@@ -221,25 +284,27 @@ export default function BadamSattiGame({ game }) {
     [players]
   );
 
-  // User turn timer
-  useEffect(() => {
-    if (matching || result || turnIndex !== 0) return;
-    const t = setInterval(() => {
-      setTurnTimer((prev) => {
-        if (prev <= 1) {
-          if (legalUserCards.length > 0) executePlay(0, legalUserCards[0]);
-          else handlePass(0);
-          return TURN_SECONDS;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [matching, result, turnIndex, legalUserCards, executePlay, handlePass]);
+  // Clean Decoupled React Timer
+  const isUserClock =
+    !setupOpen && !result && phase === "PLAYING" && turnIndex === 0;
 
-  // Opponents turn loop
   useEffect(() => {
-    if (matching || result || turnIndex === 0) return;
+    if (!isUserClock) return;
+    const id = setInterval(() => {
+      setTurnTimer((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isUserClock]);
+
+  useEffect(() => {
+    if (!isUserClock || turnTimer > 0) return;
+    if (legalUserCards.length > 0) executePlay(0, legalUserCards[0]);
+    else handlePass(0);
+  }, [isUserClock, turnTimer, legalUserCards, executePlay, handlePass]);
+
+  // Opponents Smart Sequence AI
+  useEffect(() => {
+    if (setupOpen || result || phase !== "PLAYING" || turnIndex === 0) return;
 
     const timer = setTimeout(() => {
       const hand = hands[turnIndex] || [];
@@ -257,194 +322,198 @@ export default function BadamSattiGame({ game }) {
           (Math.abs(BS_VAL[a.rank] - 7) + suitCount[a.suit])
       )[0];
       executePlay(turnIndex, pick);
-    }, 740);
+    }, 700);
 
     return () => clearTimeout(timer);
-  }, [matching, result, turnIndex, hands, board, executePlay, handlePass]);
+  }, [setupOpen, result, phase, turnIndex, hands, board, executePlay, handlePass]);
+
+  const renderOppSeat = (opp, pIdx, align) =>
+    opp ? (
+      <PlayerSeatBadge
+        player={opp}
+        align={align}
+        active={phase === "PLAYING" && turnIndex === pIdx}
+        subtitle={`${hands[pIdx]?.length || 0} cards`}
+        badgeText={
+          activeMode.rounds > 1 || activeMode.pointLimit > 0
+            ? `${totalPenaltyPts[pIdx]} pts`
+            : ""
+        }
+        badgeTone="amber"
+      />
+    ) : null;
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`Your Cards: ${hands[0]?.length || 0}`}
+      roundLabel={
+        activeMode.pointLimit > 0
+          ? `R${round} • Limit ${activeMode.pointLimit} pts`
+          : `R${round}/${activeMode.rounds} • Cards ${hands[0]?.length || 0}`
+      }
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={3}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={BADAM_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
-        {/* Opponents */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          {players.slice(1).map((opp, idx) => {
-            const pIdx = idx + 1;
-            const active = turnIndex === pIdx;
-            return (
-              <div
-                key={opp.id}
-                className={`rounded-2xl bg-black/50 border px-2.5 py-1.5 flex items-center gap-2 ${
-                  active ? "border-amber-400 animate-turn-ring" : "border-white/10"
-                }`}
-              >
-                <div
-                  className={`h-8 w-8 shrink-0 rounded-full bg-gradient-to-br ${opp.avatarColor} flex items-center justify-center text-[11px] font-black text-white`}
-                >
-                  {opp.initials}
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-white">{opp.shortName}</p>
-                  <p className="text-[10px] text-amber-300">
-                    {hands[pIdx]?.length || 0} cards
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Visual 4-Suit Sequence Board (Real Cards + 13-Rank Live Track) */}
-        <div className="rounded-2xl bg-black/40 border border-white/10 p-2.5 sm:p-3.5 space-y-2">
-          {["hearts", "spades", "diamonds", "clubs"].map((suit) => {
-            const row = board[suit];
-            const isRed = suit === "hearts" || suit === "diamonds";
-            return (
-              <div
-                key={suit}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/10 px-2.5 py-2"
-              >
-                {/* Left: Suit Crest + Visual Low/7/High Cards */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <span
-                    className={`h-8 w-8 rounded-lg bg-white flex items-center justify-center text-xl font-black shadow ${
-                      isRed ? "text-rose-600" : "text-slate-900"
+      <OvalTable
+        feltTheme="green"
+        topSeat={renderOppSeat(players[2], 2, "center")}
+        leftSeat={renderOppSeat(players[1], 1, "left")}
+        rightSeat={renderOppSeat(players[3], 3, "right")}
+        center={
+          phase === "ROUND_SUMMARY" ? (
+            <div className="w-full max-w-xs sm:max-w-sm rounded-2xl bg-black/88 border border-amber-400/65 p-3 text-center animate-deal">
+              <p className="text-xs sm:text-sm font-black text-amber-300">
+                Round {round} Cleared by {roundWinnerName}!
+              </p>
+              <div className="mt-2 space-y-1 text-[10px] sm:text-xs text-left">
+                {players.map((p, i) => (
+                  <div
+                    key={p.id}
+                    className={`flex items-center justify-between rounded-lg px-2 py-1 ${
+                      p.isUser
+                        ? "bg-amber-500/20 text-amber-200 font-bold"
+                        : "bg-white/5 text-slate-200"
                     }`}
                   >
-                    {SUIT_SYMBOLS[suit]}
-                  </span>
-
-                  {row ? (
-                    <div className="flex items-center gap-1.5">
-                      {row.low < 7 ? (
-                        <PlayingCard card={makeMiniCard(suit, row.low)} size="xs" />
-                      ) : (
-                        <div className="w-10 h-14 rounded-md border border-dashed border-white/15 flex items-center justify-center text-[9px] text-slate-400">
-                          6↓
-                        </div>
-                      )}
-                      <PlayingCard
-                        card={makeMiniCard(suit, 7)}
-                        size="xs"
-                        className="ring-2 ring-amber-400"
-                      />
-                      {row.high > 7 ? (
-                        <PlayingCard card={makeMiniCard(suit, row.high)} size="xs" />
-                      ) : (
-                        <div className="w-10 h-14 rounded-md border border-dashed border-white/15 flex items-center justify-center text-[9px] text-slate-400">
-                          8↑
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <span className="text-[11px] text-slate-400 italic pl-1">
-                      Needs 7{SUIT_SYMBOLS[suit]} to open
+                    <span>{p.shortName}</span>
+                    <span className="font-mono font-black">
+                      +{lastRoundPts[i]} (Tot: {totalPenaltyPts[i]})
                     </span>
-                  )}
-                </div>
-
-                {/* Right: 13-Rank Live Progress Pills (A..K) */}
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                  {ALL_VALS.map((v) => {
-                    const placed = row && v >= row.low && v <= row.high;
-                    const isNextOpen =
-                      (!row && v === 7 && (suit === "hearts" || !!board.hearts)) ||
-                      (row && (v === row.low - 1 || v === row.high + 1));
-                    return (
-                      <span
-                        key={v}
-                        className={`h-6 w-6 rounded-md text-[10px] font-black flex items-center justify-center shrink-0 transition ${
-                          placed
-                            ? v === 7
-                              ? "bg-amber-400 text-slate-950"
-                              : isRed
-                              ? "bg-rose-600 text-white"
-                              : "bg-slate-200 text-slate-950"
-                            : isNextOpen
-                            ? "border border-amber-400 text-amber-300 bg-amber-400/10"
-                            : "bg-white/5 text-slate-500"
-                        }`}
-                      >
-                        {VAL_TO_RANK[v]}
-                      </span>
-                    );
-                  })}
-                </div>
+                  </div>
+                ))}
               </div>
-            );
-          })}
-        </div>
+              <button
+                onClick={() => dealRound(round + 1, players)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-5 py-1.5 text-xs font-black text-white"
+              >
+                Round {round + 1} <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            /* Ultra-Compact 4-Suit Live Matrix (Fits Portrait & Landscape with ZERO Scroll!) */
+            <div className="w-full max-w-md rounded-xl bg-black/55 border border-white/15 p-1.5 sm:p-2 space-y-1">
+              {["hearts", "spades", "diamonds", "clubs"].map((suit) => {
+                const row = board[suit];
+                const isRed = suit === "hearts" || suit === "diamonds";
+                return (
+                  <div
+                    key={suit}
+                    className="flex items-center gap-1 sm:gap-1.5 rounded-lg bg-black/40 border border-white/10 px-1.5 py-1"
+                  >
+                    {/* Suit Crest */}
+                    <span
+                      className={`h-5 w-5 sm:h-6 sm:w-6 shrink-0 rounded bg-white flex items-center justify-center text-xs sm:text-sm font-black shadow ${
+                        isRed ? "text-rose-600" : "text-slate-900"
+                      }`}
+                    >
+                      {SUIT_SYMBOLS[suit]}
+                    </span>
 
-        {/* User Controls & Hand */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-white">
-                {playerName} ({hands[0]?.length || 0} cards)
-              </span>
-              {turnIndex === 0 && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
-                    turnTimer <= 6
-                      ? "bg-rose-600 text-white animate-pulse"
-                      : "bg-amber-400/20 text-amber-300"
-                  }`}
+                    {/* 13-Rank Live Track (A..K) */}
+                    <div className="flex-1 grid grid-cols-13 gap-[2px]">
+                      {ALL_VALS.map((v) => {
+                        const placed = row && v >= row.low && v <= row.high;
+                        const isNextOpen =
+                          (!row &&
+                            v === 7 &&
+                            (suit === "hearts" || !!board.hearts)) ||
+                          (row && (v === row.low - 1 || v === row.high + 1));
+
+                        return (
+                          <span
+                            key={v}
+                            className={`h-5 sm:h-6 rounded-[4px] text-[8px] sm:text-[10px] font-black flex items-center justify-center transition ${
+                              placed
+                                ? v === 7
+                                  ? "bg-amber-400 text-slate-950 shadow"
+                                  : isRed
+                                  ? "bg-rose-600 text-white"
+                                  : "bg-slate-200 text-slate-950"
+                                : isNextOpen
+                                ? "border border-amber-400 text-amber-300 bg-amber-400/15"
+                                : "bg-white/[0.04] text-slate-600"
+                            }`}
+                          >
+                            {VAL_TO_RANK[v]}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        }
+        bottomDock={
+          <div className="rounded-2xl bg-black/65 border border-white/10 px-2 py-1 flex flex-col">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs px-1">
+              <div className="flex items-center gap-2">
+                <span className="font-black text-white">
+                  {playerName} ({hands[0]?.length || 0})
+                </span>
+                {(activeMode.rounds > 1 || activeMode.pointLimit > 0) && (
+                  <span className="text-sky-300 font-bold">
+                    Pts: {totalPenaltyPts[0]}
+                  </span>
+                )}
+                {isUserClock && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-mono font-black ${
+                      turnTimer <= 6
+                        ? "bg-rose-600 text-white animate-pulse"
+                        : "bg-amber-400/20 text-amber-300"
+                    }`}
+                  >
+                    <Clock className="h-2.5 w-2.5" /> {turnTimer}s
+                  </span>
+                )}
+              </div>
+
+              {phase === "PLAYING" && turnIndex === 0 && legalUserCards.length === 0 ? (
+                <button
+                  onClick={() => handlePass(0)}
+                  className="inline-flex items-center gap-1 rounded-lg gk-btn-primary px-3 py-0.5 text-[10px] font-black text-white animate-pulse"
                 >
-                  <Clock className="h-3 w-3" /> {turnTimer}s
+                  <SkipForward className="h-3 w-3" /> Pass Turn
+                </button>
+              ) : (
+                <span className="text-amber-300 font-bold truncate">
+                  {turnIndex === 0
+                    ? `${legalUserCards.length} valid`
+                    : "Waiting..."}
                 </span>
               )}
             </div>
 
-            {turnIndex === 0 && legalUserCards.length === 0 ? (
-              <button
-                onClick={() => handlePass(0)}
-                className="inline-flex items-center gap-1.5 rounded-lg gk-btn-primary px-4 py-1.5 text-xs font-black text-white animate-pulse"
-              >
-                <SkipForward className="h-3.5 w-3.5" />
-                No Valid Move — Pass Turn
-              </button>
-            ) : (
-              <span className="text-amber-300 font-semibold">
-                {turnIndex === 0
-                  ? `${legalUserCards.length} valid card(s) highlighted`
-                  : "Waiting for opponent..."}
-              </span>
-            )}
+            <div className="gk-hand-row">
+              {hands[0].map((card) => {
+                const valid = legalIds.has(card.id);
+                return (
+                  <PlayingCard
+                    key={card.id}
+                    card={card}
+                    size="md"
+                    playable={valid}
+                    dimmed={turnIndex === 0 && !valid}
+                    highlight={valid}
+                    onClick={() => valid && executePlay(0, card)}
+                  />
+                );
+              })}
+            </div>
           </div>
-
-          <div className="flex flex-wrap items-center justify-center -space-x-3 sm:-space-x-4 pt-1 pb-1 min-h-[92px]">
-            {hands[0].map((card) => {
-              const valid = legalIds.has(card.id);
-              return (
-                <PlayingCard
-                  key={card.id}
-                  card={card}
-                  size="md"
-                  playable={valid}
-                  dimmed={turnIndex === 0 && !valid}
-                  className={valid ? "ring-2 ring-amber-400" : ""}
-                  onClick={() => valid && executePlay(0, card)}
-                />
-              );
-            })}
-          </div>
-        </div>
-      </div>
+        }
+      />
     </GameShell>
   );
 }
