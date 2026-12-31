@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Clock, Crown, Eye, Hand, X } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
+import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import {
@@ -17,9 +18,41 @@ import {
 } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
-const TOTAL_ROUNDS = 3;
+const GAME325_MODES = [
+  {
+    id: "classic3",
+    name: "3-Round Classic",
+    tag: "3R • 5-3-2",
+    desc: "Every player gets Target 5, 3, and 2 once with authentic Card Pull/Return.",
+    entryCoins: 200,
+    prizeCoins: 560,
+    opponents: 2,
+    rounds: 3,
+  },
+  {
+    id: "pro6",
+    name: "6-Round Pro",
+    tag: "6R • Champs",
+    desc: "Full 6-round Desi Tash battle with double rotation and high coin reward.",
+    entryCoins: 350,
+    prizeCoins: 980,
+    opponents: 2,
+    rounds: 6,
+  },
+  {
+    id: "blitz1",
+    name: "1-Round Blitz",
+    tag: "1R • Fast",
+    desc: "Single 10-hand shootout! Pick Hukum on your first 5 cards and dominate.",
+    entryCoins: 120,
+    prizeCoins: 330,
+    opponents: 2,
+    rounds: 1,
+  },
+];
+
 const TURN_SECONDS = 20;
-const ROUND_TARGETS = [
+const TARGET_ROTATIONS = [
   [5, 3, 2],
   [2, 5, 3],
   [3, 2, 5],
@@ -33,7 +66,6 @@ function pickBestTrumpFromFive(fiveCards) {
   return Object.entries(weights).sort((a, b) => b[1] - a[1])[0][0];
 }
 
-// Convert round deltas (sum === 0) into { winnerIdx, loserIdx } pull pairs
 function buildExchangePairs(deltas) {
   const winners = [];
   const losers = [];
@@ -52,7 +84,8 @@ function buildExchangePairs(deltas) {
 export default function Game325({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(GAME325_MODES[0]);
   const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
   // phase: PICK_TRUMP | EXCHANGE_PULL | EXCHANGE_RETURN | PLAYING | SUMMARY
@@ -64,10 +97,11 @@ export default function Game325({ game }) {
   const [tricksWon, setTricksWon] = useState([0, 0, 0]);
   const [totalPoints, setTotalPoints] = useState([0, 0, 0]);
 
-  // Card Pull/Return Exchange State between rounds
+  // Authentic Card Pull & Return Exchange State
   const [carryDeltas, setCarryDeltas] = useState([0, 0, 0]);
-  const [userPullQueue, setUserPullQueue] = useState([]); // Array of loserIdx for user to pull from
+  const [userPullQueue, setUserPullQueue] = useState([]);
   const [activeReturnTarget, setActiveReturnTarget] = useState(null);
+  const [justPulledCardId, setJustPulledCardId] = useState(null);
   const [exchangeNotice, setExchangeNotice] = useState("");
 
   const [trickCards, setTrickCards] = useState([]);
@@ -76,10 +110,9 @@ export default function Game325({ game }) {
   const [turnIndex, setTurnIndex] = useState(0);
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [resolving, setResolving] = useState(false);
-  const [statusText, setStatusText] = useState("Matching 3-2-5 table...");
+  const [statusText, setStatusText] = useState("Choose a 3-2-5 mode...");
   const [result, setResult] = useState(null);
 
-  // Process automatic AI exchanges and trigger interactive Pull/Return if User won extra hands
   const runCardExchangesAndStartPlay = useCallback(
     (fullHands, chosenTrump, callerIdx, deltas, tablePlayers) => {
       const pairs = buildExchangePairs(deltas);
@@ -91,27 +124,29 @@ export default function Game325({ game }) {
         if (winnerIdx === 0) {
           userPulls.push(loserIdx);
         } else {
-          // Opponent pulls 1 random card from loser & returns lowest non-trump card
           const loserHand = workingHands[loserIdx];
-          if (loserHand.length === 0) return;
+          if (!loserHand.length) return;
           const randIdx = Math.floor(Math.random() * loserHand.length);
           const [pulled] = loserHand.splice(randIdx, 1);
           workingHands[winnerIdx].push(pulled);
 
-          const nonTrumps = workingHands[winnerIdx].filter(
-            (c) => c.suit !== chosenTrump
+          // AI cannot return the exact card it just pulled!
+          const returnable = workingHands[winnerIdx].filter(
+            (c) => c.id !== pulled.id
           );
-          const pool = nonTrumps.length ? nonTrumps : workingHands[winnerIdx];
+          const nonTrumps = returnable.filter((c) => c.suit !== chosenTrump);
+          const pool = nonTrumps.length ? nonTrumps : returnable;
           const lowest = [...pool].sort((a, b) => a.value - b.value)[0];
-          workingHands[winnerIdx] = workingHands[winnerIdx].filter(
-            (c) => c.id !== lowest.id
-          );
-          workingHands[loserIdx].push(lowest);
-
-          if (loserIdx === 0) {
-            notices.push(
-              `${tablePlayers[winnerIdx]?.shortName} pulled ${pulled.rank}${SUIT_SYMBOLS[pulled.suit]} & returned ${lowest.rank}${SUIT_SYMBOLS[lowest.suit]}`
+          if (lowest) {
+            workingHands[winnerIdx] = workingHands[winnerIdx].filter(
+              (c) => c.id !== lowest.id
             );
+            workingHands[loserIdx].push(lowest);
+            if (loserIdx === 0) {
+              notices.push(
+                `${tablePlayers[winnerIdx]?.shortName} pulled ${pulled.rank}${SUIT_SYMBOLS[pulled.suit]} & gave ${lowest.rank}${SUIT_SYMBOLS[lowest.suit]}`
+              );
+            }
           }
         }
       });
@@ -123,23 +158,23 @@ export default function Game325({ game }) {
       if (userPulls.length > 0) {
         setUserPullQueue(userPulls);
         setActiveReturnTarget(null);
+        setJustPulledCardId(null);
         setPhase("EXCHANGE_PULL");
         setTurnIndex(callerIdx);
         setStatusText(
-          `Bonus Pull! Tap a card from ${tablePlayers[userPulls[0]]?.shortName} (${userPulls.length} pull${
-            userPulls.length > 1 ? "s" : ""
-          } earned)`
+          `Bonus Pull! Pick 1 of ${sortedHands[userPulls[0]]?.length || 10} cards from ${tablePlayers[userPulls[0]]?.shortName}`
         );
         soundFX.turnAlert();
       } else {
         setUserPullQueue([]);
+        setJustPulledCardId(null);
         setPhase("PLAYING");
         setTurnIndex(callerIdx);
         setTurnTimer(TURN_SECONDS);
         setStatusText(
           callerIdx === 0
-            ? `Trump is ${SUIT_SYMBOLS[chosenTrump]} ${chosenTrump.toUpperCase()} — Your turn to lead!`
-            : `${tablePlayers[callerIdx]?.shortName} leads (Trump: ${SUIT_SYMBOLS[chosenTrump]})`
+            ? `Hukum: ${SUIT_SYMBOLS[chosenTrump]} ${chosenTrump.toUpperCase()} — Your turn to lead!`
+            : `${tablePlayers[callerIdx]?.shortName} leads (Hukum: ${SUIT_SYMBOLS[chosenTrump]})`
         );
       }
     },
@@ -147,9 +182,9 @@ export default function Game325({ game }) {
   );
 
   const startRound = useCallback(
-    (rNum, tablePlayers, prevRoundDeltas = [0, 0, 0]) => {
+    (rNum, tablePlayers, prevRoundDeltas, modeObj) => {
       const deck = shuffleDeck(create325Deck());
-      const rTargets = ROUND_TARGETS[rNum - 1];
+      const rTargets = TARGET_ROTATIONS[(rNum - 1) % 3];
       const callerIdx = rTargets.indexOf(5);
 
       const firstFive = [
@@ -167,6 +202,7 @@ export default function Game325({ game }) {
       setLastTrick([]);
       setShowLastTrick(false);
       setResolving(false);
+      setJustPulledCardId(null);
       setExchangeNotice("");
       soundFX.cardDeal();
 
@@ -176,7 +212,7 @@ export default function Game325({ game }) {
         setPhase("PICK_TRUMP");
         setTurnIndex(0);
         setStatusText(
-          `Round ${rNum}/3: Target 5 hands — Inspect 5 cards & pick Hukum (Trump)!`
+          `Round ${rNum}/${modeObj.rounds}: Target 5 — Inspect 5 cards & pick Hukum!`
         );
       } else {
         const chosenTrump = pickBestTrumpFromFive(firstFive[callerIdx]);
@@ -199,9 +235,9 @@ export default function Game325({ game }) {
     [runCardExchangesAndStartPlay]
   );
 
-  const handleMatched = useCallback(
-    (opps) => {
-      deductCoins(game.entryCoins);
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
       const list = [
         {
           id: "user",
@@ -211,16 +247,17 @@ export default function Game325({ game }) {
           avatarColor: "from-amber-400 to-rose-600",
           isUser: true,
         },
-        opps[0],
-        opps[1],
+        opponents[0],
+        opponents[1],
       ];
+      setActiveMode(mode);
       setPlayers(list);
       setTotalPoints([0, 0, 0]);
       setResult(null);
-      setMatching(false);
-      startRound(1, list, [0, 0, 0]);
+      setSetupOpen(false);
+      startRound(1, list, [0, 0, 0], mode);
     },
-    [deductCoins, game.entryCoins, playerName, startRound]
+    [deductCoins, playerName, startRound]
   );
 
   const handleUserPickTrump = (suit) => {
@@ -235,7 +272,7 @@ export default function Game325({ game }) {
     runCardExchangesAndStartPlay(fullHands, suit, 0, carryDeltas, players);
   };
 
-  // Interactive Pull from Deficit Opponent
+  // Interactive Pull (Shows ALL opponent cards — up to 10!)
   const handleUserPullFromOpp = (oppCardIdx) => {
     if (phase !== "EXCHANGE_PULL" || userPullQueue.length === 0) return;
     const targetOppIdx = userPullQueue[0];
@@ -256,17 +293,23 @@ export default function Game325({ game }) {
       )
     );
     setActiveReturnTarget(targetOppIdx);
+    setJustPulledCardId(pulled.id);
     setPhase("EXCHANGE_RETURN");
     setStatusText(
-      `Pulled ${pulled.rank}${SUIT_SYMBOLS[pulled.suit]}! Now tap 1 unwanted card from your hand to return to ${players[targetOppIdx]?.shortName}.`
+      `Pulled ${pulled.rank}${SUIT_SYMBOLS[pulled.suit]}! Tap any OTHER card to return (cannot return pulled card).`
     );
   };
 
-  // Interactive Return Card to Opponent
+  // Interactive Return (Enforces Same-Card Return Block!)
   const handleUserReturnCard = (card) => {
     if (phase !== "EXCHANGE_RETURN" || activeReturnTarget === null) return;
-    soundFX.cardSnap();
+    if (card.id === justPulledCardId) {
+      soundFX.loseTone();
+      setStatusText("Rule: You cannot return the exact card you just pulled!");
+      return;
+    }
 
+    soundFX.cardSnap();
     setHands((prev) =>
       prev.map((h, i) =>
         i === 0
@@ -280,6 +323,7 @@ export default function Game325({ game }) {
     const remainingQueue = userPullQueue.slice(1);
     setUserPullQueue(remainingQueue);
     setActiveReturnTarget(null);
+    setJustPulledCardId(null);
 
     if (remainingQueue.length > 0) {
       setPhase("EXCHANGE_PULL");
@@ -293,8 +337,8 @@ export default function Game325({ game }) {
       setTurnTimer(TURN_SECONDS);
       setStatusText(
         callerIdx === 0
-          ? `Exchange Complete! Trump ${SUIT_SYMBOLS[trumpSuit]} — Your turn to lead!`
-          : `Exchange Complete! ${players[callerIdx]?.shortName} leads...`
+          ? `Exchange Done! Hukum ${SUIT_SYMBOLS[trumpSuit]} — Your turn to lead!`
+          : `Exchange Done! ${players[callerIdx]?.shortName} leads...`
       );
     }
   };
@@ -311,6 +355,11 @@ export default function Game325({ game }) {
   }, [phase, turnIndex, resolving, hands, trickCards, trumpSuit]);
 
   const legalIds = useMemo(() => new Set(legalCards.map((c) => c.id)), [legalCards]);
+
+  const currentLeader = useMemo(() => {
+    if (!trickCards.length) return null;
+    return determineTrickWinner(trickCards, trumpSuit);
+  }, [trickCards, trumpSuit]);
 
   const playCard = useCallback((pIdx, card) => {
     soundFX.cardSnap();
@@ -330,27 +379,26 @@ export default function Game325({ game }) {
     });
   }, []);
 
-  // User turn timer
-  useEffect(() => {
-    if (matching || result || phase !== "PLAYING" || resolving || turnIndex !== 0) {
-      return;
-    }
-    const t = setInterval(() => {
-      setTurnTimer((prev) => {
-        if (prev <= 1 && legalCards.length > 0) {
-          playCard(0, legalCards[0]);
-          return TURN_SECONDS;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [matching, result, phase, resolving, turnIndex, legalCards, playCard]);
+  // Clean Decoupled React Timer
+  const isUserClock =
+    !setupOpen && !result && phase === "PLAYING" && !resolving && turnIndex === 0;
 
-  // Resolve 3-card trick
+  useEffect(() => {
+    if (!isUserClock) return;
+    const id = setInterval(() => {
+      setTurnTimer((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isUserClock]);
+
+  useEffect(() => {
+    if (!isUserClock || turnTimer > 0) return;
+    if (legalCards.length > 0) playCard(0, legalCards[0]);
+  }, [isUserClock, turnTimer, legalCards, playCard]);
+
+  // Resolve 3-Card Trick
   useEffect(() => {
     if (!resolving || trickCards.length !== 3) return;
-
     const winnerIdx = determineTrickWinner(trickCards, trumpSuit).playerIndex;
     setStatusText(`${players[winnerIdx]?.shortName} won the hand!`);
 
@@ -367,7 +415,7 @@ export default function Game325({ game }) {
         setTotalPoints(nextTotals);
         setCarryDeltas(roundDelta);
 
-        if (round >= TOTAL_ROUNDS) {
+        if (round >= activeMode.rounds) {
           const ranked = players
             .map((p, i) => ({
               name: p.name,
@@ -380,7 +428,7 @@ export default function Game325({ game }) {
           const userWon = ranked[0].isUser;
           if (userWon) {
             soundFX.winFanfare();
-            recordMatch({ won: true, coinDelta: game.prizeCoins });
+            recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
           } else {
             soundFX.loseTone();
             recordMatch({ won: false, coinDelta: 0 });
@@ -389,14 +437,16 @@ export default function Game325({ game }) {
           setResult({
             won: userWon,
             title: userWon ? "3-2-5 Champion!" : `${ranked[0].name} Won`,
-            subtitle: `3-Round Net Score: ${nextTotals[0] >= 0 ? "+" : ""}${nextTotals[0]} hands`,
-            coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
+            subtitle: `${activeMode.name} Net Score: ${
+              nextTotals[0] >= 0 ? "+" : ""
+            }${nextTotals[0]} hands`,
+            coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
             scoreboard: ranked,
           });
         } else {
           setPhase("SUMMARY");
           setStatusText(
-            `Round ${round} Complete! Extra hands unlock Card Pull in Round ${round + 1}.`
+            `Round ${round}/${activeMode.rounds} Complete! Card Pull unlocks next round.`
           );
         }
       } else {
@@ -409,7 +459,7 @@ export default function Game325({ game }) {
           setStatusText(`${players[winnerIdx]?.shortName}'s turn...`);
         }
       }
-    }, 800);
+    }, 760);
 
     return () => clearTimeout(timer);
   }, [
@@ -422,14 +472,13 @@ export default function Game325({ game }) {
     targets,
     totalPoints,
     round,
-    game.entryCoins,
-    game.prizeCoins,
+    activeMode,
     recordMatch,
   ]);
 
-  // Opponents smooth turns
+  // Opponents Tactical Play
   useEffect(() => {
-    if (matching || result || phase !== "PLAYING" || resolving || turnIndex === 0) {
+    if (setupOpen || result || phase !== "PLAYING" || resolving || turnIndex === 0) {
       return;
     }
 
@@ -446,7 +495,9 @@ export default function Game325({ game }) {
       let chosen = legal[0];
       if (trickCards.length === 0) {
         const nonTrump = legal.filter((c) => c.suit !== trumpSuit);
-        chosen = (nonTrump.length ? nonTrump : legal).sort((a, b) => b.value - a.value)[0];
+        chosen = (nonTrump.length ? nonTrump : legal).sort(
+          (a, b) => b.value - a.value
+        )[0];
       } else {
         const currWin = determineTrickWinner(trickCards, trumpSuit).card;
         const winners = legal.filter(
@@ -459,301 +510,295 @@ export default function Game325({ game }) {
           : legal.sort((a, b) => a.value - b.value)[0];
       }
       playCard(turnIndex, chosen);
-    }, 680);
+    }, 640);
 
     return () => clearTimeout(timer);
-  }, [matching, result, phase, resolving, turnIndex, hands, trickCards, trumpSuit, playCard]);
+  }, [setupOpen, result, phase, resolving, turnIndex, hands, trickCards, trumpSuit, playCard]);
 
   const cardFor = (idx) => trickCards.find((t) => t.playerIndex === idx)?.card;
-  const pullTargetOpp =
-    phase === "EXCHANGE_PULL" && userPullQueue.length > 0
-      ? players[userPullQueue[0]]
-      : null;
+  const pullTargetIdx =
+    phase === "EXCHANGE_PULL" && userPullQueue.length > 0 ? userPullQueue[0] : -1;
+  const pullTargetOpp = pullTargetIdx !== -1 ? players[pullTargetIdx] : null;
+  const pullCardCount =
+    pullTargetIdx !== -1 ? hands[pullTargetIdx]?.length || 10 : 10;
+
+  const renderOppSeat = (opp, pIdx, align) =>
+    opp ? (
+      <PlayerSeatBadge
+        player={opp}
+        align={align}
+        active={phase === "PLAYING" && turnIndex === pIdx && !resolving}
+        isDealer={targets[pIdx] === 5}
+        subtitle={`Won ${tricksWon[pIdx]}/${targets[pIdx]}`}
+        badgeText={`Net ${totalPoints[pIdx] >= 0 ? `+${totalPoints[pIdx]}` : totalPoints[pIdx]}`}
+        badgeTone={targets[pIdx] === 5 ? "amber" : "emerald"}
+      />
+    ) : null;
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`R${round}/3 • Hukum ${SUIT_SYMBOLS[trumpSuit]}`}
+      roundLabel={`R${round}/${activeMode.rounds} • Hukum ${SUIT_SYMBOLS[trumpSuit]}`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
       headerExtra={
         lastTrick.length === 3 ? (
           <button
             onClick={() => setShowLastTrick((v) => !v)}
-            className="hidden sm:inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-300"
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 text-[9px] font-bold text-amber-300"
           >
-            <Eye className="h-3.5 w-3.5" /> Last Hand
+            <Eye className="h-3 w-3" />
+            <span className="hidden sm:inline">Last Hand</span>
           </button>
         ) : null
       }
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={2}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={GAME325_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      <div className="relative flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
-        {/* Last Trick Popup */}
-        {showLastTrick && lastTrick.length === 3 && (
-          <div className="absolute top-3 right-3 z-30 rounded-2xl bg-black/90 border border-amber-400/60 p-3 shadow-2xl animate-deal">
-            <div className="flex items-center justify-between gap-4 mb-2">
-              <span className="text-[11px] font-black text-amber-300">Previous Hand</span>
-              <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              {lastTrick.map((t, i) => (
-                <div key={i} className="flex flex-col items-center gap-1">
-                  <PlayingCard card={t.card} size="xs" />
-                  <span className="text-[9px] text-slate-300">
-                    {players[t.playerIndex]?.shortName?.slice(0, 6)}
-                  </span>
-                </div>
-              ))}
-            </div>
+      {showLastTrick && lastTrick.length === 3 && (
+        <div className="fixed top-11 right-3 z-40 rounded-xl bg-black/95 border border-amber-400/60 p-2.5 shadow-2xl animate-deal">
+          <div className="flex items-center justify-between gap-4 mb-1.5">
+            <span className="text-[10px] font-black text-amber-300">Previous Hand</span>
+            <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-        )}
-
-        {/* Opponents Row */}
-        <div className="grid grid-cols-2 gap-3">
-          {players.slice(1).map((opp, idx) => {
-            const pIdx = idx + 1;
-            const active = phase === "PLAYING" && turnIndex === pIdx && !resolving;
-            return (
-              <div
-                key={opp.id}
-                className={`rounded-2xl bg-black/50 border px-3 py-2 flex items-center justify-between gap-2 ${
-                  active ? "border-amber-400 animate-turn-ring" : "border-white/10"
-                }`}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <div
-                    className={`h-8 w-8 shrink-0 rounded-full bg-gradient-to-br ${opp.avatarColor} flex items-center justify-center text-[11px] font-black text-white`}
-                  >
-                    {opp.initials}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-bold text-white flex items-center gap-1">
-                      {opp.shortName}
-                      {targets[pIdx] === 5 && <Crown className="h-3 w-3 text-amber-400" />}
-                    </p>
-                    <p className="text-[10px] text-amber-300">
-                      Won {tricksWon[pIdx]} / Target {targets[pIdx]}
-                    </p>
-                  </div>
-                </div>
-                <span className="text-xs font-mono font-black text-emerald-300">
-                  {totalPoints[pIdx] >= 0 ? `+${totalPoints[pIdx]}` : totalPoints[pIdx]}
+          <div className="flex items-center gap-1.5">
+            {lastTrick.map((t, i) => (
+              <div key={i} className="flex flex-col items-center gap-0.5">
+                <PlayingCard card={t.card} size="xs" />
+                <span className="text-[8px] text-slate-300">
+                  {players[t.playerIndex]?.shortName?.slice(0, 6)}
                 </span>
               </div>
-            );
-          })}
+            ))}
+          </div>
         </div>
+      )}
 
-        {/* Center Arena */}
-        <div className="flex-1 flex flex-col items-center justify-center min-h-[195px] gap-2.5">
-          {exchangeNotice && phase === "PLAYING" && (
-            <div className="rounded-xl bg-rose-950/90 border border-rose-400/50 px-4 py-1.5 text-[11px] font-bold text-rose-200 animate-deal">
-              Card Exchange: {exchangeNotice}
-            </div>
-          )}
+      <OvalTable
+        feltTheme="green"
+        topBanner={
+          <div className="rounded-full bg-black/65 border border-amber-400/50 px-3 py-0.5 text-[10px] font-black text-amber-300">
+            Hukum (Trump): {SUIT_SYMBOLS[trumpSuit]} {trumpSuit.toUpperCase()} • R{round}/{activeMode.rounds}
+          </div>
+        }
+        leftSeat={renderOppSeat(players[1], 1, "left")}
+        rightSeat={renderOppSeat(players[2], 2, "right")}
+        center={
+          <div className="flex flex-col items-center justify-center gap-1.5 w-full">
+            {exchangeNotice && phase === "PLAYING" && (
+              <div className="rounded-lg bg-rose-950/90 border border-rose-400/50 px-2.5 py-0.5 text-[10px] font-bold text-rose-200 animate-deal text-center">
+                {exchangeNotice}
+              </div>
+            )}
 
-          {phase === "PICK_TRUMP" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/85 border-2 border-amber-400/60 p-4 text-center animate-deal">
-              <h2 className="text-sm sm:text-base font-black text-amber-300">
-                Choose Hukum (Trump Suit) — Round {round}
-              </h2>
-              <p className="text-xs text-slate-300 mt-1">
-                Inspect your first 5 cards below and select the Trump suit.
-              </p>
-              <div className="mt-3 grid grid-cols-4 gap-2">
-                {SUITS.map((suit) => {
-                  const isRed = suit === "hearts" || suit === "diamonds";
-                  return (
-                    <button
-                      key={suit}
-                      onClick={() => handleUserPickTrump(suit)}
-                      className="rounded-xl bg-white hover:bg-amber-100 py-3 flex flex-col items-center justify-center shadow-lg transition hover:scale-105"
-                    >
-                      <span className={`text-2xl ${isRed ? "text-rose-600" : "text-slate-950"}`}>
-                        {SUIT_SYMBOLS[suit]}
-                      </span>
-                      <span className="text-[10px] font-black uppercase text-slate-800 mt-0.5">
-                        {suit}
-                      </span>
-                    </button>
-                  );
-                })}
+            {phase === "PICK_TRUMP" ? (
+              <div className="w-full max-w-xs sm:max-w-sm rounded-2xl bg-black/88 border border-amber-400/70 p-2.5 text-center animate-deal">
+                <p className="text-xs font-black text-amber-300">
+                  Choose Hukum (Trump) — Target 5
+                </p>
+                <div className="mt-2 grid grid-cols-4 gap-1.5">
+                  {SUITS.map((suit) => {
+                    const isRed = suit === "hearts" || suit === "diamonds";
+                    return (
+                      <button
+                        key={suit}
+                        onClick={() => handleUserPickTrump(suit)}
+                        className="rounded-xl bg-white hover:bg-amber-100 py-2 flex flex-col items-center justify-center shadow transition hover:scale-105"
+                      >
+                        <span className={`text-xl ${isRed ? "text-rose-600" : "text-slate-950"}`}>
+                          {SUIT_SYMBOLS[suit]}
+                        </span>
+                        <span className="text-[8px] font-black uppercase text-slate-800">
+                          {suit}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ) : phase === "EXCHANGE_PULL" && pullTargetOpp ? (
-            <div className="w-full max-w-lg rounded-2xl bg-black/85 border-2 border-emerald-400 p-4 text-center animate-deal">
-              <div className="inline-flex items-center gap-1.5 text-emerald-300 text-xs font-black uppercase">
-                <Hand className="h-4 w-4" /> Bonus Card Pull ({userPullQueue.length} left)
-              </div>
-              <p className="text-xs text-slate-200 mt-1">
-                You beat your target last round! Tap any face-down card from{" "}
-                <strong className="text-amber-300">{pullTargetOpp.shortName}</strong> to pull it:
-              </p>
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                {Array.from({ length: Math.min(8, hands[userPullQueue[0]]?.length || 6) }).map(
-                  (_, cIdx) => (
+            ) : phase === "EXCHANGE_PULL" && pullTargetOpp ? (
+              <div className="w-full max-w-md rounded-2xl bg-black/90 border-2 border-emerald-400 p-2.5 text-center animate-deal">
+                <p className="inline-flex items-center gap-1 text-emerald-300 text-[11px] font-black">
+                  <Hand className="h-3.5 w-3.5" /> Pull 1 of {pullCardCount} cards from {pullTargetOpp.shortName} ({userPullQueue.length} left)
+                </p>
+                <div className="mt-2 flex items-center justify-center -space-x-2 overflow-x-auto no-scrollbar py-1">
+                  {Array.from({ length: pullCardCount }).map((_, cIdx) => (
                     <PlayingCard
                       key={cIdx}
                       faceDown
                       size="xs"
                       onClick={() => handleUserPullFromOpp(cIdx)}
-                      className="hover:-translate-y-2 transition ring-1 ring-emerald-400/50"
+                      className="hover:-translate-y-2 transition ring-1 ring-emerald-400/60"
                     />
-                  )
-                )}
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : phase === "EXCHANGE_RETURN" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/85 border-2 border-amber-400 p-4 text-center animate-deal">
-              <h2 className="text-sm font-black text-amber-300">
-                Return 1 Card to {players[activeReturnTarget]?.shortName}
-              </h2>
-              <p className="text-xs text-slate-200 mt-1">
-                Tap any low / unwanted card from your hand below to return it (Trump is{" "}
-                {SUIT_SYMBOLS[trumpSuit]}).
-              </p>
-            </div>
-          ) : phase === "SUMMARY" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/85 border-2 border-amber-400/60 p-4 text-center animate-deal">
-              <h2 className="text-base font-black text-amber-300">Round {round} Results</h2>
-              <div className="mt-3 space-y-1.5 text-xs text-left">
-                {players.map((p, i) => (
-                  <div
-                    key={p.id}
-                    className={`flex items-center justify-between rounded-lg px-3 py-2 ${
-                      p.isUser
-                        ? "bg-amber-500/20 text-amber-200 font-bold"
-                        : "bg-white/5 text-slate-200"
+            ) : phase === "EXCHANGE_RETURN" ? (
+              <div className="rounded-2xl bg-black/88 border-2 border-amber-400 px-4 py-2 text-center animate-deal max-w-sm">
+                <p className="text-xs font-black text-amber-300">
+                  Return 1 Card to {players[activeReturnTarget]?.shortName}
+                </p>
+                <p className="text-[10px] text-slate-200 mt-0.5">
+                  Tap any low card below (cannot return the newly PULLED card).
+                </p>
+              </div>
+            ) : phase === "SUMMARY" ? (
+              <div className="w-full max-w-xs sm:max-w-sm rounded-2xl bg-black/88 border border-amber-400/65 p-3 text-center animate-deal">
+                <p className="text-xs sm:text-sm font-black text-amber-300">
+                  Round {round}/{activeMode.rounds} Results
+                </p>
+                <div className="mt-2 space-y-1 text-[10px] sm:text-xs text-left">
+                  {players.map((p, i) => (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between rounded-lg px-2 py-1 ${
+                        p.isUser
+                          ? "bg-amber-500/20 text-amber-200 font-bold"
+                          : "bg-white/5 text-slate-200"
+                      }`}
+                    >
+                      <span>
+                        {p.shortName} ({tricksWon[i]}/{targets[i]})
+                      </span>
+                      <span className="font-mono font-black">
+                        {carryDeltas[i] > 0
+                          ? `Pull +${carryDeltas[i]}`
+                          : carryDeltas[i] < 0
+                          ? `Give ${Math.abs(carryDeltas[i])}`
+                          : "Even"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  onClick={() =>
+                    startRound(round + 1, players, carryDeltas, activeMode)
+                  }
+                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-5 py-1.5 text-xs font-black text-white"
+                >
+                  Round {round + 1} <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              /* 3-Player Center Trick Area */
+              <div className="grid grid-cols-3 items-center justify-items-center gap-3 sm:gap-5">
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] text-slate-300">{players[1]?.shortName}</span>
+                  {cardFor(1) ? (
+                    <PlayingCard
+                      card={cardFor(1)}
+                      size="sm"
+                      highlight={currentLeader?.playerIndex === 1}
+                      animate="animate-play"
+                    />
+                  ) : (
+                    <div className="gk-card-sm rounded-[6px] border border-dashed border-white/15" />
+                  )}
+                </div>
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] text-amber-300 font-bold">You</span>
+                  {cardFor(0) ? (
+                    <PlayingCard
+                      card={cardFor(0)}
+                      size="sm"
+                      highlight={currentLeader?.playerIndex === 0}
+                      animate="animate-play"
+                    />
+                  ) : (
+                    <div className="gk-card-sm rounded-[6px] border border-dashed border-amber-400/35" />
+                  )}
+                </div>
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] text-slate-300">{players[2]?.shortName}</span>
+                  {cardFor(2) ? (
+                    <PlayingCard
+                      card={cardFor(2)}
+                      size="sm"
+                      highlight={currentLeader?.playerIndex === 2}
+                      animate="animate-play"
+                    />
+                  ) : (
+                    <div className="gk-card-sm rounded-[6px] border border-dashed border-white/15" />
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        }
+        bottomDock={
+          <div className="rounded-2xl bg-black/65 border border-white/10 px-2 py-1 flex flex-col">
+            <div className="flex items-center justify-between text-[10px] sm:text-xs px-1">
+              <div className="flex items-center gap-2">
+                <span className="font-black text-white inline-flex items-center gap-1">
+                  {playerName}
+                  {targets[0] === 5 && <Crown className="h-3 w-3 text-amber-400" />}
+                </span>
+                {isUserClock && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-mono font-black ${
+                      turnTimer <= 6
+                        ? "bg-rose-600 text-white animate-pulse"
+                        : "bg-amber-400/20 text-amber-300"
                     }`}
                   >
-                    <span>
-                      {p.name} ({tricksWon[i]}/{targets[i]} hands)
-                    </span>
-                    <span className="font-mono font-black">
-                      {carryDeltas[i] > 0
-                        ? `Pull +${carryDeltas[i]}`
-                        : carryDeltas[i] < 0
-                        ? `Give ${Math.abs(carryDeltas[i])}`
-                        : "Even"}
-                    </span>
-                  </div>
-                ))}
+                    <Clock className="h-2.5 w-2.5" /> {turnTimer}s
+                  </span>
+                )}
               </div>
-              <button
-                onClick={() => startRound(round + 1, players, carryDeltas)}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl gk-btn-primary px-6 py-2 text-xs sm:text-sm font-black text-white"
-              >
-                Start Round {round + 1} <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center gap-2.5">
-              <div className="rounded-full bg-black/60 border border-amber-400/50 px-4 py-1 text-xs font-black text-amber-300">
-                Hukum (Trump): {SUIT_SYMBOLS[trumpSuit]} {trumpSuit.toUpperCase()}
-              </div>
-              <div className="grid grid-cols-3 items-center justify-items-center gap-4 min-h-[100px]">
-                <div className="flex flex-col items-center gap-1">
-                  <span className="text-[10px] text-slate-300">{players[1]?.shortName}</span>
-                  {cardFor(1) ? (
-                    <PlayingCard card={cardFor(1)} size="md" animate="animate-play" />
-                  ) : (
-                    <div className="w-14 h-20 rounded-lg border border-dashed border-white/15" />
-                  )}
-                </div>
-                <div className="flex flex-col items-center gap-1">
-                  <span className="text-[10px] text-amber-300 font-bold">You</span>
-                  {cardFor(0) ? (
-                    <PlayingCard card={cardFor(0)} size="md" animate="animate-play" />
-                  ) : (
-                    <div className="w-14 h-20 rounded-lg border border-dashed border-amber-400/30" />
-                  )}
-                </div>
-                <div className="flex flex-col items-center gap-1">
-                  <span className="text-[10px] text-slate-300">{players[2]?.shortName}</span>
-                  {cardFor(2) ? (
-                    <PlayingCard card={cardFor(2)} size="md" animate="animate-play" />
-                  ) : (
-                    <div className="w-14 h-20 rounded-lg border border-dashed border-white/15" />
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* User Stats & Hand */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-bold text-white flex items-center gap-1">
-                {playerName}
-                {targets[0] === 5 && <Crown className="h-3.5 w-3.5 text-amber-400" />}
-              </span>
-              {phase === "PLAYING" && turnIndex === 0 && !resolving && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
-                    turnTimer <= 6
-                      ? "bg-rose-600 text-white animate-pulse"
-                      : "bg-amber-400/20 text-amber-300"
-                  }`}
-                >
-                  <Clock className="h-3 w-3" /> {turnTimer}s
+              <div className="flex items-center gap-2.5">
+                <span className="text-amber-300 font-bold">
+                  Won {tricksWon[0]}/{targets[0]}
                 </span>
-              )}
+                <span className="text-emerald-300 font-mono font-black">
+                  Net: {totalPoints[0] >= 0 ? `+${totalPoints[0]}` : totalPoints[0]}
+                </span>
+              </div>
             </div>
-            <div className="flex items-center gap-3">
-              {lastTrick.length === 3 && (
-                <button
-                  onClick={() => setShowLastTrick((v) => !v)}
-                  className="sm:hidden text-[10px] font-bold text-sky-300 underline"
-                >
-                  Last Hand
-                </button>
-              )}
-              <span className="text-amber-300 font-bold">
-                Won {tricksWon[0]}/{targets[0]}
-              </span>
-              <span className="text-emerald-300 font-mono font-black">
-                Net: {totalPoints[0] >= 0 ? `+${totalPoints[0]}` : totalPoints[0]}
-              </span>
-            </div>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-center -space-x-3 sm:-space-x-4 pt-1 pb-1 min-h-[92px]">
-            {hands[0].map((card) => {
-              const isReturnMode = phase === "EXCHANGE_RETURN";
-              const valid = isReturnMode || (phase === "PLAYING" && legalIds.has(card.id));
-              return (
-                <PlayingCard
-                  key={card.id}
-                  card={card}
-                  size="md"
-                  playable={valid}
-                  dimmed={phase === "PLAYING" && turnIndex === 0 && !valid}
-                  className={isReturnMode ? "ring-2 ring-amber-400" : ""}
-                  onClick={() => {
-                    if (isReturnMode) handleUserReturnCard(card);
-                    else if (valid) playCard(0, card);
-                  }}
-                />
-              );
-            })}
+            <div className="gk-hand-row">
+              {hands[0].map((card) => {
+                const isReturnMode = phase === "EXCHANGE_RETURN";
+                const isBlockedReturn = isReturnMode && card.id === justPulledCardId;
+                const valid =
+                  (isReturnMode && !isBlockedReturn) ||
+                  (phase === "PLAYING" && legalIds.has(card.id));
+                return (
+                  <div key={card.id} className="relative shrink-0">
+                    {isBlockedReturn && (
+                      <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-20 rounded bg-emerald-400 px-1 text-[7px] font-black text-slate-950">
+                        PULLED
+                      </span>
+                    )}
+                    <PlayingCard
+                      card={card}
+                      size="md"
+                      playable={valid}
+                      dimmed={
+                        isBlockedReturn ||
+                        (phase === "PLAYING" && turnIndex === 0 && !valid)
+                      }
+                      highlight={isReturnMode && !isBlockedReturn}
+                      onClick={() => {
+                        if (isReturnMode) handleUserReturnCard(card);
+                        else if (valid) playCard(0, card);
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </div>
+        }
+      />
     </GameShell>
   );
 }
