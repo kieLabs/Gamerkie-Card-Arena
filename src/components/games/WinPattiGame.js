@@ -2,54 +2,117 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowRight,
   Clock,
   Coins,
-  Crown,
   Eye,
   Minus,
   Plus,
   Sparkles,
   Swords,
-  ArrowRight,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
+import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeck,
   shuffleDeck,
   evaluateThreeCardHand,
+  evaluateThreeCardWithJoker,
 } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
-const BOOT_AMOUNT = 50;
-const MAX_STAKE = 400;
-const POT_LIMIT = 2400;
+const WIN_PATTI_MODES = [
+  {
+    id: "classic",
+    name: "Classic 3 Patti",
+    tag: "Boot 50 • Pot 2400",
+    desc: "Authentic Teen Patti with Blind/Chaal, 4-Blind limit & Side Show.",
+    entryCoins: 300,
+    prizeCoins: 1100,
+    opponents: 3,
+    boot: 50,
+    maxStake: 400,
+    potLimit: 2400,
+    startChips: 1600,
+  },
+  {
+    id: "joker",
+    name: "Joker Wild",
+    tag: "1 Wild Rank",
+    desc: "A random Joker rank is cut on the table — turns into any card!",
+    entryCoins: 400,
+    prizeCoins: 1500,
+    opponents: 3,
+    boot: 50,
+    maxStake: 400,
+    potLimit: 2800,
+    startChips: 2000,
+  },
+  {
+    id: "muflis",
+    name: "Muflis (Lowball)",
+    tag: "Lowest Wins",
+    desc: "Inverted rankings! Lowest High Card wins the entire pot.",
+    entryCoins: 350,
+    prizeCoins: 1300,
+    opponents: 3,
+    boot: 50,
+    maxStake: 400,
+    potLimit: 2400,
+    startChips: 1600,
+  },
+];
+
 const TURN_SECONDS = 20;
+
+function evaluateSeatHand(cards, modeId, jokerRank) {
+  if (modeId === "joker" && jokerRank) {
+    return evaluateThreeCardWithJoker(cards, jokerRank);
+  }
+  return evaluateThreeCardHand(cards);
+}
+
+// Returns >0 if A beats B, <0 if B beats A, 0 if exact tie
+function compareWinPatti(evA, evB, modeId) {
+  if (evA.score === evB.score) return 0;
+  if (modeId === "muflis") {
+    return evA.score < evB.score ? 1 : -1;
+  }
+  return evA.score > evB.score ? 1 : -1;
+}
 
 export default function WinPattiGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(WIN_PATTI_MODES[0]);
   const [seats, setSeats] = useState([]);
+  const [jokerCard, setJokerCard] = useState(null);
   const [pot, setPot] = useState(0);
-  const [currentStake, setCurrentStake] = useState(BOOT_AMOUNT);
-  const [raiseDouble, setRaiseDouble] = useState(false); // 1x or 2x toggle
+  const [currentStake, setCurrentStake] = useState(50);
+  const [raiseDouble, setRaiseDouble] = useState(false);
   const [turnIndex, setTurnIndex] = useState(0);
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
+
+  // Interactive Side Show Request sent TO User
+  const [incomingSideShow, setIncomingSideShow] = useState(null); // { requesterIdx }
+  const [tableNotice, setTableNotice] = useState("");
 
   // showdownStage: null | "REVEALING" | "FINAL"
   const [showdownStage, setShowdownStage] = useState(null);
   const [showdownSummary, setShowdownSummary] = useState(null);
-  const [sideShowNote, setSideShowNote] = useState("");
-  const [statusText, setStatusText] = useState("Matching Win Patti table...");
+  const [statusText, setStatusText] = useState("Choose a Win Patti mode...");
   const [result, setResult] = useState(null);
 
   const startRound = useCallback(
-    (opps) => {
-      deductCoins(game.entryCoins);
+    (modeObj, opps) => {
+      deductCoins(modeObj.entryCoins);
       const deck = shuffleDeck(createDeck(Date.now()));
+      const cutJoker = modeObj.id === "joker" ? deck.pop() : null;
+
       const initialSeats = [
         {
           id: "user",
@@ -59,52 +122,82 @@ export default function WinPattiGame({ game }) {
           avatarColor: "from-amber-400 to-rose-600",
           isUser: true,
           hand: deck.splice(0, 3),
+          chips: modeObj.startChips - modeObj.boot,
           seen: false,
+          blindTurns: 0,
           packed: false,
-          invested: BOOT_AMOUNT,
-          lastAction: `Boot ${BOOT_AMOUNT}`,
+          wasBlindAtShow: false,
+          lastAction: `Boot ${modeObj.boot}`,
         },
         ...opps.map((o) => ({
           ...o,
           isUser: false,
           hand: deck.splice(0, 3),
-          seen: Math.random() > 0.55,
+          chips: modeObj.startChips - modeObj.boot,
+          seen: Math.random() > 0.52,
+          blindTurns: 0,
           packed: false,
-          invested: BOOT_AMOUNT,
-          lastAction: `Boot ${BOOT_AMOUNT}`,
+          wasBlindAtShow: false,
+          lastAction: `Boot ${modeObj.boot}`,
         })),
       ];
 
+      setActiveMode(modeObj);
+      setJokerCard(cutJoker);
       setSeats(initialSeats);
-      setPot(BOOT_AMOUNT * initialSeats.length);
-      setCurrentStake(BOOT_AMOUNT);
+      setPot(modeObj.boot * initialSeats.length);
+      setCurrentStake(modeObj.boot);
       setRaiseDouble(false);
       setTurnIndex(0);
       setTurnTimer(TURN_SECONDS);
+      setIncomingSideShow(null);
+      setTableNotice(
+        cutJoker
+          ? `Joker Cut: All ${cutJoker.rank}s are Wild!`
+          : modeObj.id === "muflis"
+          ? "Muflis Mode: Lowest hand wins!"
+          : ""
+      );
       setShowdownStage(null);
       setShowdownSummary(null);
-      setSideShowNote("");
       setResult(null);
       setStatusText("Your Turn: Play Blind, tap SEE on cards, or Pack");
       soundFX.cardDeal();
     },
-    [deductCoins, game.entryCoins, playerName]
+    [deductCoins, playerName]
   );
 
-  const handleMatched = useCallback(
-    (opps) => {
-      setMatching(false);
-      startRound(opps);
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      setSetupOpen(false);
+      startRound(mode, opponents);
     },
     [startRound]
   );
 
+  const getNextActiveSeat = (list, fromIdx) => {
+    let idx = (fromIdx + 1) % list.length;
+    for (let step = 0; step < list.length; step++) {
+      if (!list[idx].packed) return idx;
+      idx = (idx + 1) % list.length;
+    }
+    return fromIdx;
+  };
+
+  const getPrevActiveSeat = (list, fromIdx) => {
+    let idx = (fromIdx - 1 + list.length) % list.length;
+    for (let step = 0; step < list.length; step++) {
+      if (!list[idx].packed && idx !== fromIdx) return idx;
+      idx = (idx - 1 + list.length) % list.length;
+    }
+    return -1;
+  };
+
   const openFinalResultModal = useCallback(
     (summary) => {
-      if (!summary) return;
+      if (!summary || result) return;
       setShowdownStage("FINAL");
       const { userWon, winner, best, prize, reason, revealedSeats } = summary;
-
       if (userWon) {
         soundFX.winFanfare();
         recordMatch({ won: true, coinDelta: prize });
@@ -117,44 +210,62 @@ export default function WinPattiGame({ game }) {
         won: userWon,
         title: userWon ? "You Won the Pot!" : `${winner.name} Won`,
         subtitle: `${reason} • Winning Hand: ${best.label}`,
-        coinDelta: userWon ? prize : -game.entryCoins,
+        coinDelta: userWon ? prize : -activeMode.entryCoins,
         scoreboard: revealedSeats.map((s) => ({
-          name: `${s.name} ${!s.packed && s.wasBlindAtShow ? "(Blind)" : ""}`,
-          score: s.packed ? "Packed" : evaluateThreeCardHand(s.hand).label,
+          name: `${s.name}${!s.packed && s.wasBlindAtShow ? " (Blind)" : ""}`,
+          score: s.packed
+            ? "Packed"
+            : evaluateSeatHand(s.hand, activeMode.id, jokerCard?.rank).label,
           isUser: s.isUser,
         })),
       });
     },
-    [game.entryCoins, recordMatch]
+    [result, activeMode, jokerCard, recordMatch]
   );
 
-  // Trigger Live Table Showdown: FLIPS ALL ACTIVE HANDS (INCLUDING BLIND!) FACE-UP ON TABLE FIRST
+  // ==========================================
+  // LIVE SHOWDOWN: FLIPS ALL ACTIVE HANDS (INCLUDING BLIND!) FACE-UP FIRST!
+  // ==========================================
   const triggerShowdown = useCallback(
-    (currSeats, finalPot, reason = "Showdown") => {
+    (currSeats, finalPot, reason = "Showdown", requesterSeatIdx = -1) => {
       const revealedSeats = currSeats.map((s) => ({
         ...s,
         wasBlindAtShow: !s.seen,
-        // Force every non-packed player (including Blind players!) to reveal cards visibly
+        // Force EVERY non-packed player (including Blind!) face-up on the Oval Table!
         seen: s.packed ? s.seen : true,
       }));
 
       const active = revealedSeats.filter((s) => !s.packed);
       let winner = active[0];
-      let best = evaluateThreeCardHand(winner.hand);
+      let best = evaluateSeatHand(winner.hand, activeMode.id, jokerCard?.rank);
 
-      active.forEach((s) => {
-        const ev = evaluateThreeCardHand(s.hand);
-        if (ev.score > best.score) {
-          best = ev;
-          winner = s;
+      for (let i = 1; i < active.length; i++) {
+        const candidate = active[i];
+        const candEval = evaluateSeatHand(
+          candidate.hand,
+          activeMode.id,
+          jokerCard?.rank
+        );
+        const cmp = compareWinPatti(candEval, best, activeMode.id);
+        if (cmp > 0) {
+          winner = candidate;
+          best = candEval;
+        } else if (cmp === 0 && requesterSeatIdx !== -1) {
+          // Authentic Indian Teen Patti Rule: On exact tie, the Show requester LOSES!
+          const requesterId = currSeats[requesterSeatIdx]?.id;
+          if (winner.id === requesterId) {
+            winner = candidate;
+            best = candEval;
+          }
         }
-      });
+      }
 
       const userWon = winner.isUser;
-      const prize = userWon ? Math.max(game.prizeCoins, finalPot) : 0;
+      const prize = userWon ? Math.max(activeMode.prizeCoins, finalPot) : 0;
 
       setSeats(revealedSeats);
       setPot(finalPot);
+      setIncomingSideShow(null);
       setShowdownStage("REVEALING");
 
       const summary = {
@@ -167,17 +278,17 @@ export default function WinPattiGame({ game }) {
       };
       setShowdownSummary(summary);
       setStatusText(
-        `${reason}: All active cards revealed! ${
+        `${reason}: All cards flipped! ${
           userWon ? "You won" : `${winner.shortName} won`
-        } with ${best.label}`
+        } (${best.label})`
       );
       if (userWon) soundFX.winFanfare();
       else soundFX.chipClick();
     },
-    [game.prizeCoins]
+    [activeMode, jokerCard]
   );
 
-  // Auto-open Result Modal after 3.8s so player clearly inspects revealed Blind & Seen cards on table
+  // Auto-open Result Modal after 3.8s so user inspects all revealed Blind & Seen cards
   useEffect(() => {
     if (showdownStage !== "REVEALING" || !showdownSummary) return;
     const t = setTimeout(() => {
@@ -185,22 +296,6 @@ export default function WinPattiGame({ game }) {
     }, 3800);
     return () => clearTimeout(t);
   }, [showdownStage, showdownSummary, openFinalResultModal]);
-
-  const getNextActiveSeat = (list, fromIdx) => {
-    let idx = (fromIdx + 1) % list.length;
-    while (list[idx].packed) {
-      idx = (idx + 1) % list.length;
-    }
-    return idx;
-  };
-
-  const getPrevActiveSeat = (list, fromIdx) => {
-    let idx = (fromIdx - 1 + list.length) % list.length;
-    while (list[idx].packed && idx !== fromIdx) {
-      idx = (idx - 1 + list.length) % list.length;
-    }
-    return idx === fromIdx ? -1 : idx;
-  };
 
   const handleSeeCards = () => {
     if (!seats[0] || seats[0].seen || showdownStage) return;
@@ -211,80 +306,163 @@ export default function WinPattiGame({ game }) {
     setStatusText("Cards Seen! Play Chaal, Raise 2x, Side Show, or Pack.");
   };
 
+  // ==========================================
+  // RESOLVE SIDE SHOW RESPONSE (Accept or Decline)
+  // ==========================================
+  const resolveSideShow = useCallback(
+    (requesterIdx, targetIdx, accepted, currSeats = seats, currPot = pot) => {
+      setIncomingSideShow(null);
+      const updated = [...currSeats];
+      const req = updated[requesterIdx];
+      const tgt = updated[targetIdx];
+
+      if (!accepted) {
+        soundFX.chipClick();
+        setTableNotice(
+          `${tgt.isUser ? "You" : tgt.shortName} declined ${req.shortName}'s Side Show!`
+        );
+        const nextTurn = getNextActiveSeat(updated, requesterIdx);
+        setTurnIndex(nextTurn);
+        setTurnTimer(TURN_SECONDS);
+        return;
+      }
+
+      const reqEval = evaluateSeatHand(req.hand, activeMode.id, jokerCard?.rank);
+      const tgtEval = evaluateSeatHand(tgt.hand, activeMode.id, jokerCard?.rank);
+      const cmp = compareWinPatti(reqEval, tgtEval, activeMode.id);
+
+      // Authentic rule: on exact tie (cmp === 0), requester loses Side Show!
+      if (cmp > 0) {
+        updated[targetIdx] = { ...tgt, packed: true, lastAction: "Lost Side Show" };
+        updated[requesterIdx] = { ...req, lastAction: "Won Side Show" };
+        setTableNotice(
+          `Side Show Accepted: ${req.shortName} (${reqEval.label}) beat ${tgt.shortName} (${tgtEval.label})!`
+        );
+        if (req.isUser) soundFX.winFanfare();
+        else soundFX.loseTone();
+      } else {
+        updated[requesterIdx] = { ...req, packed: true, lastAction: "Lost Side Show" };
+        updated[targetIdx] = { ...tgt, lastAction: "Won Side Show" };
+        setTableNotice(
+          `Side Show Accepted: ${tgt.shortName} (${tgtEval.label}) beat ${req.shortName} (${reqEval.label})!`
+        );
+        if (tgt.isUser) soundFX.winFanfare();
+        else soundFX.loseTone();
+      }
+
+      setSeats(updated);
+      const stillIn = updated.filter((s) => !s.packed);
+      if (stillIn.length <= 1) {
+        triggerShowdown(updated, currPot, "All Others Packed");
+        return;
+      }
+
+      const nextTurn = getNextActiveSeat(updated, requesterIdx);
+      setTurnIndex(nextTurn);
+      setTurnTimer(TURN_SECONDS);
+      if (nextTurn === 0) {
+        soundFX.turnAlert();
+        setStatusText("Your Turn!");
+      }
+    },
+    [seats, pot, activeMode.id, jokerCard, triggerShowdown]
+  );
+
+  // ==========================================
+  // CORE PLAYER ACTION HANDLER
+  // ==========================================
   const handleAction = useCallback(
     (seatIdx, action, doubled = false) => {
-      if (showdownStage || result) return;
+      if (showdownStage || result || incomingSideShow) return;
       const actor = seats[seatIdx];
       if (!actor || actor.packed) return;
 
       let nextPot = pot;
       let nextStake = currentStake;
-      let updated = [...seats];
-      setSideShowNote("");
+      const updated = [...seats];
+      setTableNotice("");
 
       if (action === "PACK") {
         soundFX.cardSnap();
         updated[seatIdx] = { ...actor, packed: true, lastAction: "Packed" };
       } else if (action === "CHAAL") {
-        if (doubled && currentStake < MAX_STAKE) {
-          nextStake = Math.min(MAX_STAKE, currentStake * 2);
+        if (doubled && currentStake < activeMode.maxStake) {
+          nextStake = Math.min(activeMode.maxStake, currentStake * 2);
         }
-        const pay = actor.seen ? nextStake * 2 : nextStake;
+        const rawPay = actor.seen ? nextStake * 2 : nextStake;
+        const pay = Math.min(actor.chips, rawPay);
         nextPot += pay;
+
+        const nextBlindTurns = actor.seen ? actor.blindTurns : actor.blindTurns + 1;
+        // Authentic 4-Blind Limit -> Auto Seen!
+        const autoSeen = !actor.seen && nextBlindTurns >= 4;
+
         soundFX.chipClick();
         updated[seatIdx] = {
           ...actor,
-          invested: actor.invested + pay,
-          lastAction: `${actor.seen ? "Chaal" : "Blind"} ${pay}`,
+          chips: actor.chips - pay,
+          seen: actor.seen || autoSeen,
+          blindTurns: nextBlindTurns,
+          lastAction: autoSeen
+            ? `4th Blind → Seen`
+            : `${actor.seen ? "Chaal" : "Blind"} ${pay}`,
         };
+
+        if (autoSeen && actor.isUser) {
+          setTableNotice("4-Blind Limit Reached — Cards Automatically Seen!");
+        }
       } else if (action === "SIDESHOW") {
         const prevIdx = getPrevActiveSeat(updated, seatIdx);
         if (prevIdx !== -1 && updated[prevIdx].seen && actor.seen) {
-          const pay = currentStake * 2;
+          const pay = Math.min(actor.chips, currentStake * 2);
           nextPot += pay;
-          const myEval = evaluateThreeCardHand(actor.hand);
-          const oppEval = evaluateThreeCardHand(updated[prevIdx].hand);
+          updated[seatIdx] = {
+            ...actor,
+            chips: actor.chips - pay,
+            lastAction: `Side Show (${pay})`,
+          };
+          setSeats(updated);
+          setPot(nextPot);
+          soundFX.chipClick();
 
-          if (myEval.score >= oppEval.score) {
-            updated[prevIdx] = {
-              ...updated[prevIdx],
-              packed: true,
-              lastAction: "Lost Side Show",
-            };
-            updated[seatIdx] = {
-              ...actor,
-              invested: actor.invested + pay,
-              lastAction: "Won Side Show",
-            };
-            setSideShowNote(
-              `Side Show: ${actor.shortName} (${myEval.label}) beat ${updated[prevIdx].shortName} (${oppEval.label})!`
+          if (prevIdx === 0) {
+            // Opponent requested Side Show against User -> Ask User to Accept or Decline!
+            setIncomingSideShow({ requesterIdx: seatIdx });
+            setTurnTimer(15);
+            setStatusText(
+              `${actor.shortName} requested a Side Show! Accept or Decline?`
             );
-            soundFX.winFanfare();
-          } else {
-            updated[seatIdx] = {
-              ...actor,
-              packed: true,
-              invested: actor.invested + pay,
-              lastAction: "Lost Side Show",
-            };
-            setSideShowNote(
-              `Side Show: ${updated[prevIdx].shortName} (${oppEval.label}) beat ${actor.shortName} (${myEval.label})!`
-            );
-            soundFX.loseTone();
+            soundFX.turnAlert();
+            return;
           }
+
+          // User requested Side Show against Opponent -> Opponent decides Accept/Decline
+          const oppEval = evaluateSeatHand(
+            updated[prevIdx].hand,
+            activeMode.id,
+            jokerCard?.rank
+          );
+          const oppAccepts =
+            activeMode.id === "muflis"
+              ? oppEval.rank <= 2 || Math.random() > 0.3
+              : oppEval.rank >= 2 || Math.random() > 0.32;
+          resolveSideShow(seatIdx, prevIdx, oppAccepts, updated, nextPot);
+          return;
         }
       } else if (action === "SHOW") {
-        const pay = actor.seen ? currentStake * 2 : currentStake;
+        const rawPay = actor.seen ? currentStake * 2 : currentStake;
+        const pay = Math.min(actor.chips, rawPay);
         nextPot += pay;
         updated[seatIdx] = {
           ...actor,
-          invested: actor.invested + pay,
+          chips: actor.chips - pay,
           lastAction: `SHOW (${pay})`,
         };
         triggerShowdown(
           updated,
           nextPot,
-          `${actor.isUser ? "You" : actor.shortName} Called SHOW`
+          `${actor.isUser ? "You" : actor.shortName} Called SHOW`,
+          seatIdx
         );
         return;
       }
@@ -295,13 +473,17 @@ export default function WinPattiGame({ game }) {
       setSeats(updated);
       setRaiseDouble(false);
 
-      // Last player standing OR Pot Limit reached -> Reveal all active hands
       if (stillIn.length <= 1) {
         triggerShowdown(updated, nextPot, "All Others Packed");
         return;
       }
-      if (nextPot >= POT_LIMIT) {
+      if (nextPot >= activeMode.potLimit) {
         triggerShowdown(updated, nextPot, "Pot Limit Reached — Forced Show");
+        return;
+      }
+      // If any remaining player ran out of chips, trigger Showdown cleanly
+      if (updated[seatIdx].chips <= 0 && !updated[seatIdx].packed) {
+        triggerShowdown(updated, nextPot, `${actor.shortName} All-In Showdown`, seatIdx);
         return;
       }
 
@@ -310,359 +492,468 @@ export default function WinPattiGame({ game }) {
       setTurnTimer(TURN_SECONDS);
       if (nextTurn === 0) {
         soundFX.turnAlert();
-        setStatusText("Your Turn: Choose Blind/Chaal, Raise, or Pack");
+        setStatusText("Your Turn: Blind/Chaal, Raise, or Pack");
       } else {
-        setStatusText(`${updated[nextTurn].name} is deciding...`);
+        setStatusText(`${updated[nextTurn].shortName} is deciding...`);
       }
     },
-    [seats, pot, currentStake, showdownStage, result, triggerShowdown]
+    [
+      showdownStage,
+      result,
+      incomingSideShow,
+      seats,
+      pot,
+      currentStake,
+      activeMode,
+      jokerCard,
+      resolveSideShow,
+      triggerShowdown,
+    ]
   );
 
-  // User turn timer
-  useEffect(() => {
-    if (matching || result || showdownStage || turnIndex !== 0) return;
-    const t = setInterval(() => {
-      setTurnTimer((prev) => {
-        if (prev <= 1) {
-          handleAction(0, "PACK");
-          return TURN_SECONDS;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [matching, result, showdownStage, turnIndex, handleAction]);
+  // ==========================================
+  // CLEAN REACT TIMER (User Turn + Side Show Prompt)
+  // ==========================================
+  const isUserTurn =
+    !setupOpen &&
+    !result &&
+    !showdownStage &&
+    !incomingSideShow &&
+    turnIndex === 0 &&
+    !!seats[0] &&
+    !seats[0].packed;
 
-  // Opponents smooth turn logic
+  const isUserClockActive = isUserTurn || !!incomingSideShow;
+
   useEffect(() => {
-    if (matching || result || showdownStage || turnIndex === 0 || !seats[turnIndex]) {
+    if (!isUserClockActive) return;
+    const id = setInterval(() => {
+      setTurnTimer((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isUserClockActive]);
+
+  useEffect(() => {
+    if (!isUserClockActive || turnTimer > 0) return;
+    if (incomingSideShow) {
+      resolveSideShow(incomingSideShow.requesterIdx, 0, true);
+    } else if (isUserTurn) {
+      handleAction(0, "PACK");
+    }
+  }, [
+    isUserClockActive,
+    turnTimer,
+    incomingSideShow,
+    isUserTurn,
+    resolveSideShow,
+    handleAction,
+  ]);
+
+  // ==========================================
+  // OPPONENTS SMART TEEN PATTI AI LOOP
+  // ==========================================
+  useEffect(() => {
+    if (
+      setupOpen ||
+      result ||
+      showdownStage ||
+      incomingSideShow ||
+      turnIndex === 0 ||
+      !seats[turnIndex]
+    ) {
       return;
     }
 
     const actor = seats[turnIndex];
     const timer = setTimeout(() => {
-      const ev = evaluateThreeCardHand(actor.hand);
-      const activeCount = seats.filter((s) => !s.packed).length;
+      const ev = evaluateSeatHand(actor.hand, activeMode.id, jokerCard?.rank);
+      const activeSeats = seats.filter((s) => !s.packed);
+      const activeCount = activeSeats.length;
       const roll = Math.random();
 
-      // Occasionally inspect cards mid-hand if still blind
-      if (!actor.seen && pot >= 350 && roll > 0.55) {
+      // Inspect cards if blind after pot builds or near 4-blind limit
+      if (!actor.seen && (actor.blindTurns >= 2 || (pot >= 350 && roll > 0.45))) {
         setSeats((prev) =>
           prev.map((s, i) => (i === turnIndex ? { ...s, seen: true } : s))
         );
       }
 
-      if (activeCount === 2 && pot >= 550 && roll > 0.45) {
+      const strongHand =
+        activeMode.id === "muflis" ? ev.rank === 1 && ev.score < 104500 : ev.rank >= 3;
+      const weakHand =
+        activeMode.id === "muflis" ? ev.rank >= 2 : ev.rank === 1;
+
+      // Check Show eligibility (Blind can always show; Seen can show if opponent is Seen)
+      const otherSeat = activeSeats.find((s) => s.id !== actor.id);
+      const canShowNow =
+        activeCount === 2 && (!actor.seen || (otherSeat && otherSeat.seen));
+
+      // Check Side Show eligibility (3+ active & both Seen)
+      const prevIdx = getPrevActiveSeat(seats, turnIndex);
+      const canSideShowNow =
+        activeCount >= 3 &&
+        actor.seen &&
+        prevIdx !== -1 &&
+        seats[prevIdx]?.seen &&
+        pot >= 450;
+
+      if (canShowNow && pot >= 500 && roll > 0.45) {
         handleAction(turnIndex, "SHOW");
-      } else if (actor.seen && ev.rank === 1 && currentStake >= 100 && roll > 0.42) {
+      } else if (canSideShowNow && !weakHand && roll > 0.72) {
+        handleAction(turnIndex, "SIDESHOW");
+      } else if (actor.seen && weakHand && currentStake >= 100 && roll > 0.42) {
         handleAction(turnIndex, "PACK");
-      } else if (ev.rank >= 3 && currentStake < 200 && roll > 0.55) {
+      } else if (strongHand && currentStake < activeMode.maxStake / 2 && roll > 0.52) {
         handleAction(turnIndex, "CHAAL", true);
       } else {
         handleAction(turnIndex, "CHAAL", false);
       }
-    }, 950);
+    }, 900);
 
     return () => clearTimeout(timer);
-  }, [matching, result, showdownStage, turnIndex, seats, pot, currentStake, handleAction]);
+  }, [
+    setupOpen,
+    result,
+    showdownStage,
+    incomingSideShow,
+    turnIndex,
+    seats,
+    pot,
+    currentStake,
+    activeMode,
+    jokerCard,
+    handleAction,
+  ]);
 
   const user = seats[0];
-  const activeCount = seats.filter((s) => !s.packed).length;
+  const activeSeats = seats.filter((s) => !s.packed);
+  const activeCount = activeSeats.length;
   const prevActiveIdx = seats.length ? getPrevActiveSeat(seats, 0) : -1;
-  const canSideShow =
+  const canUserSideShow =
     activeCount >= 3 &&
     user?.seen &&
     prevActiveIdx !== -1 &&
     seats[prevActiveIdx]?.seen;
 
-  const isUserTurn =
-    !matching && !result && !showdownStage && turnIndex === 0 && user && !user.packed;
+  const otherRemainingSeat =
+    activeCount === 2 ? activeSeats.find((s) => !s.isUser) : null;
+  // Authentic Teen Patti Show rule: Blind can always Show; Seen can Show when opponent is Seen
+  const canUserShow =
+    activeCount === 2 &&
+    (!user?.seen || (otherRemainingSeat && otherRemainingSeat.seen));
 
   const effectiveStake = raiseDouble
-    ? Math.min(MAX_STAKE, currentStake * 2)
+    ? Math.min(activeMode.maxStake, currentStake * 2)
     : currentStake;
   const userPayAmount = user?.seen ? effectiveStake * 2 : effectiveStake;
-  const userEval = user && (user.seen || showdownStage) ? evaluateThreeCardHand(user.hand) : null;
+  const userEval =
+    user && (user.seen || showdownStage)
+      ? evaluateSeatHand(user.hand, activeMode.id, jokerCard?.rank)
+      : null;
+
+  const renderOppSeat = (opp, seatIdx, align) => {
+    if (!opp) return null;
+    const isWinner =
+      showdownStage === "REVEALING" && showdownSummary?.winner?.id === opp.id;
+    const showFaceUp = !!showdownStage && !opp.packed;
+    const oppEval = showFaceUp
+      ? evaluateSeatHand(opp.hand, activeMode.id, jokerCard?.rank)
+      : null;
+
+    return (
+      <PlayerSeatBadge
+        player={opp}
+        align={align}
+        active={!showdownStage && !incomingSideShow && turnIndex === seatIdx}
+        folded={opp.packed}
+        winner={isWinner}
+        subtitle={`${opp.chips} • ${opp.lastAction}`}
+        badgeText={
+          oppEval
+            ? oppEval.label
+            : opp.packed
+            ? "PACKED"
+            : opp.wasBlindAtShow || !opp.seen
+            ? "BLIND"
+            : "SEEN"
+        }
+        badgeTone={
+          oppEval
+            ? "amber"
+            : opp.packed
+            ? "rose"
+            : opp.seen
+            ? "sky"
+            : "emerald"
+        }
+        cardsSlot={
+          <div className="flex items-center -space-x-2">
+            {opp.hand.map((c) => (
+              <PlayingCard
+                key={c.id}
+                card={c}
+                isWild={!!jokerCard && c.rank === jokerCard.rank}
+                faceDown={!showFaceUp}
+                size="xs"
+                animate={showFaceUp ? "animate-deal" : ""}
+              />
+            ))}
+          </div>
+        }
+      />
+    );
+  };
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`Boot ${BOOT_AMOUNT} • Pot Limit ${POT_LIMIT}`}
+      roundLabel={`${activeMode.name} • Pot ${pot}/${activeMode.potLimit}`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={3}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={WIN_PATTI_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      {/* Pro Oval Felt Arena */}
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-5 gap-3">
-        {/* Opponents Row */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-4">
-          {seats.slice(1).map((opp, idx) => {
-            const seatIdx = idx + 1;
-            const active = !showdownStage && turnIndex === seatIdx;
-            const isWinner =
-              showdownStage === "REVEALING" && showdownSummary?.winner?.id === opp.id;
-            const oppShowCards = !!showdownStage && !opp.packed;
-            const oppEval = oppShowCards ? evaluateThreeCardHand(opp.hand) : null;
+      <OvalTable
+        feltTheme="purple"
+        topSeat={renderOppSeat(seats[2], 2, "center")}
+        leftSeat={renderOppSeat(seats[1], 1, "left")}
+        rightSeat={renderOppSeat(seats[3], 3, "right")}
+        center={
+          <div className="flex flex-col items-center justify-center gap-1.5 text-center">
+            {/* Table Pot + Joker Cut Card */}
+            <div className="flex items-center gap-2">
+              <div className="rounded-full bg-black/75 border border-amber-400/70 px-3.5 py-1 flex items-center gap-2 shadow-xl">
+                <Coins className="h-4 w-4 text-amber-400" />
+                <span className="text-xs sm:text-sm font-black text-amber-300">
+                  POT: {pot}
+                </span>
+                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                  Chaal: {currentStake}
+                </span>
+              </div>
 
-            return (
-              <div
-                key={opp.id}
-                className={`relative rounded-2xl bg-black/50 border p-2 sm:p-2.5 flex flex-col items-center gap-1.5 transition ${
-                  isWinner
-                    ? "border-amber-400 ring-2 ring-amber-400 bg-amber-500/15"
-                    : active
-                    ? "border-amber-400 animate-turn-ring"
-                    : opp.packed
-                    ? "border-white/5 opacity-45"
-                    : "border-white/15"
-                }`}
-              >
-                {isWinner && (
-                  <span className="absolute -top-2.5 rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[9px] font-black inline-flex items-center gap-0.5 shadow">
-                    <Crown className="h-2.5 w-2.5" /> WINNER
+              {jokerCard && (
+                <div className="flex items-center gap-1 rounded-xl bg-black/65 border border-amber-400/50 px-1.5 py-0.5">
+                  <PlayingCard card={jokerCard} isWild size="xs" />
+                  <span className="text-[8px] font-black text-amber-300 leading-tight">
+                    WILD
+                    <br />
+                    {jokerCard.rank}
                   </span>
-                )}
+                </div>
+              )}
+            </div>
 
-                <div className="flex items-center gap-2 w-full">
-                  <div
-                    className={`h-8 w-8 shrink-0 rounded-full bg-gradient-to-br ${opp.avatarColor} flex items-center justify-center text-[11px] font-black text-white`}
+            {tableNotice && !incomingSideShow && !showdownStage && (
+              <div className="rounded-xl bg-black/80 border border-sky-400/50 px-3 py-1 text-[10px] sm:text-xs font-bold text-sky-200 animate-deal">
+                {tableNotice}
+              </div>
+            )}
+
+            {/* Incoming Side Show Accept / Decline Prompt */}
+            {incomingSideShow && (
+              <div className="rounded-2xl bg-black/90 border-2 border-amber-400 px-4 py-2 space-y-1.5 animate-deal shadow-2xl">
+                <p className="text-xs font-black text-amber-300">
+                  {seats[incomingSideShow.requesterIdx]?.shortName} wants a Side Show! ({turnTimer}s)
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    onClick={() =>
+                      resolveSideShow(incomingSideShow.requesterIdx, 0, true)
+                    }
+                    className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1 text-xs font-black text-slate-950"
                   >
-                    {opp.initials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-bold text-white">{opp.shortName}</p>
-                    <p className="text-[9px] text-emerald-300 truncate">{opp.lastAction}</p>
-                  </div>
-                  {!opp.packed && (
+                    Accept & Compare
+                  </button>
+                  <button
+                    onClick={() =>
+                      resolveSideShow(incomingSideShow.requesterIdx, 0, false)
+                    }
+                    className="rounded-lg bg-rose-700 hover:bg-rose-600 px-3.5 py-1 text-xs font-black text-white"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Live Showdown Reveal Banner */}
+            {showdownStage === "REVEALING" && showdownSummary && (
+              <div className="rounded-2xl bg-black/90 border-2 border-amber-400 px-4 py-2 space-y-1 animate-deal shadow-2xl">
+                <p className="text-xs sm:text-sm font-black text-amber-300">
+                  {showdownSummary.reason} — All Cards Revealed!
+                </p>
+                <p className="text-[11px] text-white">
+                  <strong className="text-emerald-300">
+                    {showdownSummary.userWon
+                      ? "You"
+                      : showdownSummary.winner.shortName}
+                  </strong>{" "}
+                  won with <strong>{showdownSummary.best.label}</strong>
+                </p>
+                <button
+                  onClick={() => openFinalResultModal(showdownSummary)}
+                  className="inline-flex items-center gap-1 rounded-lg gk-btn-primary px-4 py-1 text-[10px] font-black text-white"
+                >
+                  Continue <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+        }
+        bottomDock={
+          user ? (
+            <div
+              className={`rounded-2xl bg-black/70 border px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 ${
+                showdownStage === "REVEALING" && showdownSummary?.winner?.isUser
+                  ? "border-amber-400 ring-1 ring-amber-400"
+                  : isUserTurn
+                  ? "border-amber-400/70"
+                  : "border-white/15"
+              }`}
+            >
+              {/* Left: User 3 Cards (with Direct SEE Overlay) + Status */}
+              <div className="flex items-center gap-2.5">
+                <div className="relative flex items-center gap-1">
+                  {user.hand.map((c) => (
+                    <PlayingCard
+                      key={c.id}
+                      card={c}
+                      isWild={!!jokerCard && c.rank === jokerCard.rank}
+                      faceDown={!user.seen && !showdownStage}
+                      size="md"
+                      animate={showdownStage === "REVEALING" ? "animate-deal" : ""}
+                      onClick={!user.seen && !showdownStage ? handleSeeCards : undefined}
+                    />
+                  ))}
+                  {!user.seen && !showdownStage && !user.packed && (
+                    <button
+                      onClick={handleSeeCards}
+                      className="absolute inset-0 m-auto h-7 w-20 rounded-full gk-btn-gold font-black text-[10px] inline-flex items-center justify-center gap-1 shadow-xl"
+                    >
+                      <Eye className="h-3 w-3" /> SEE
+                    </button>
+                  )}
+                </div>
+
+                <div className="text-[10px] sm:text-xs leading-tight">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-black text-white">{user.shortName}</span>
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[8px] font-black ${
-                        opp.seen && !opp.wasBlindAtShow
+                      className={`rounded-full px-1.5 py-[1px] text-[8px] font-black ${
+                        user.seen
                           ? "bg-sky-500/25 text-sky-200 border border-sky-400/40"
                           : "bg-amber-500/25 text-amber-200 border border-amber-400/40"
                       }`}
                     >
-                      {opp.wasBlindAtShow ? "BLIND" : opp.seen ? "SEEN" : "BLIND"}
+                      {user.seen ? "SEEN" : `BLIND ${user.blindTurns}/4`}
+                    </span>
+                    {isUserTurn && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-mono font-black ${
+                          turnTimer <= 6
+                            ? "bg-rose-600 text-white animate-pulse"
+                            : "bg-amber-400/20 text-amber-300"
+                        }`}
+                      >
+                        <Clock className="h-2.5 w-2.5" /> {turnTimer}s
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-amber-300 font-extrabold">{user.chips} chips</p>
+                  {userEval && (
+                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
+                      <Sparkles className="h-2.5 w-2.5" /> {userEval.label}
                     </span>
                   )}
                 </div>
+              </div>
 
-                {/* Opponent Cards — Flip Face-Up During Showdown! */}
-                <div className="flex items-center -space-x-2.5 pt-0.5">
-                  {opp.hand.map((c) => (
-                    <PlayingCard
-                      key={c.id}
-                      card={c}
-                      faceDown={!oppShowCards}
-                      size={oppShowCards ? "sm" : "xs"}
-                      animate={oppShowCards ? "animate-deal" : ""}
-                    />
-                  ))}
+              {/* Right: Compact Action Buttons */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  onClick={() => handleAction(0, "PACK")}
+                  disabled={!isUserTurn}
+                  className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-3 py-1.5 text-[11px] font-black text-white"
+                >
+                  PACK
+                </button>
+
+                {/* 1x / 2x Chaal-Blind Stepper */}
+                <div className="inline-flex items-center rounded-lg bg-emerald-500/15 border border-emerald-400/40 p-[2px]">
+                  <button
+                    onClick={() => setRaiseDouble(false)}
+                    disabled={!isUserTurn || !raiseDouble}
+                    className="h-7 w-6 rounded bg-black/40 text-white flex items-center justify-center disabled:opacity-25"
+                    title="1x Stake"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <button
+                    onClick={() => handleAction(0, "CHAAL", raiseDouble)}
+                    disabled={!isUserTurn}
+                    className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 text-[11px] font-black text-slate-950 mx-0.5"
+                  >
+                    {user.seen ? "CHAAL" : "BLIND"} {Math.min(user.chips, userPayAmount)}
+                    {raiseDouble ? " (2x)" : ""}
+                  </button>
+                  <button
+                    onClick={() => setRaiseDouble(true)}
+                    disabled={
+                      !isUserTurn ||
+                      raiseDouble ||
+                      currentStake >= activeMode.maxStake
+                    }
+                    className="h-7 w-6 rounded bg-black/40 text-amber-300 flex items-center justify-center disabled:opacity-25"
+                    title="2x Stake"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
                 </div>
 
-                {oppEval && (
-                  <span className="rounded-full bg-black/70 border border-amber-400/50 px-2 py-0.5 text-[10px] font-black text-amber-300 text-center">
-                    {oppEval.label}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Center Pot + Side Show / Showdown Reveal Banner */}
-        <div className="flex flex-col items-center justify-center py-2 gap-2.5 text-center">
-          <div className="rounded-full bg-black/70 border-2 border-amber-400/70 px-6 py-2 flex items-center gap-2.5 shadow-2xl">
-            <Coins className="h-5 w-5 text-amber-400" />
-            <div className="text-left">
-              <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-300">
-                Table Pot
-              </span>
-              <span className="text-base sm:text-lg font-black text-amber-300 leading-none">
-                {pot} Coins
-              </span>
-            </div>
-            <span className="ml-2 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold text-emerald-300">
-              Stake: {currentStake}
-            </span>
-          </div>
-
-          {sideShowNote && (
-            <div className="rounded-xl bg-sky-950/90 border border-sky-400/50 px-4 py-1.5 text-xs font-bold text-sky-200 animate-deal">
-              {sideShowNote}
-            </div>
-          )}
-
-          {/* Live Showdown Banner While Cards Are Flipped Face-Up */}
-          {showdownStage === "REVEALING" && showdownSummary && (
-            <div className="rounded-2xl bg-black/85 border-2 border-amber-400 px-5 py-3 space-y-2 shadow-2xl animate-deal">
-              <p className="text-sm sm:text-base font-black text-amber-300">
-                {showdownSummary.reason} — All Cards Revealed!
-              </p>
-              <p className="text-xs text-white">
-                <strong className="text-emerald-300">
-                  {showdownSummary.userWon ? "You" : showdownSummary.winner.name}
-                </strong>{" "}
-                won with <strong>{showdownSummary.best.label}</strong>
-              </p>
-              <button
-                onClick={() => openFinalResultModal(showdownSummary)}
-                className="inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-5 py-1.5 text-xs font-black text-white"
-              >
-                Continue to Result <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* User Seat & Pro Teen Patti Action Bar */}
-        {user && (
-          <div
-            className={`relative rounded-2xl bg-black/50 border p-3 sm:p-4 flex flex-col items-center gap-3 transition ${
-              showdownStage === "REVEALING" && showdownSummary?.winner?.isUser
-                ? "border-amber-400 ring-2 ring-amber-400 bg-amber-500/15"
-                : isUserTurn
-                ? "border-amber-400/70"
-                : "border-white/15"
-            }`}
-          >
-            <div className="flex items-center justify-between w-full text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-black text-white">{user.name}</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-black ${
-                    user.seen
-                      ? "bg-sky-500/25 text-sky-200 border border-sky-400/40"
-                      : "bg-amber-500/25 text-amber-200 border border-amber-400/40"
-                  }`}
-                >
-                  {user.seen ? "SEEN" : "BLIND"}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {userEval && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 font-bold text-emerald-300">
-                    <Sparkles className="h-3 w-3" />
-                    {userEval.label}
-                  </span>
-                )}
-                {isUserTurn && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono font-black ${
-                      turnTimer <= 6
-                        ? "bg-rose-600 text-white animate-pulse"
-                        : "bg-amber-400/20 text-amber-300"
-                    }`}
+                {activeCount >= 3 && (
+                  <button
+                    onClick={() => handleAction(0, "SIDESHOW")}
+                    disabled={!isUserTurn || !canUserSideShow}
+                    title={
+                      canUserSideShow
+                        ? "Request Side Show with previous Seen player"
+                        : "Both you & previous player must be Seen"
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-30 px-2.5 py-1.5 text-[11px] font-black text-white"
                   >
-                    <Clock className="h-3 w-3" /> {turnTimer}s
-                  </span>
+                    <Swords className="h-3 w-3" /> SIDE SHOW
+                  </button>
+                )}
+
+                {activeCount === 2 && (
+                  <button
+                    onClick={() => handleAction(0, "SHOW")}
+                    disabled={!isUserTurn || !canUserShow}
+                    title={
+                      canUserShow
+                        ? "Call Showdown!"
+                        : "Opponent is Blind — wait until they See or Pot Limit"
+                    }
+                    className="rounded-lg gk-btn-primary disabled:opacity-35 px-3.5 py-1.5 text-[11px] font-black text-white"
+                  >
+                    {canUserShow
+                      ? `SHOW (${user.seen ? currentStake * 2 : currentStake})`
+                      : "SHOW (Opp Blind)"}
+                  </button>
                 )}
               </div>
             </div>
-
-            {/* User 3 Cards with Pro "SEE" Overlay Button When Blind */}
-            <div className="relative flex items-center justify-center gap-2.5 py-1">
-              {user.hand.map((c) => (
-                <PlayingCard
-                  key={c.id}
-                  card={c}
-                  faceDown={!user.seen && !showdownStage}
-                  size="lg"
-                  animate={showdownStage === "REVEALING" ? "animate-deal" : ""}
-                  onClick={!user.seen && !showdownStage ? handleSeeCards : undefined}
-                />
-              ))}
-
-              {!user.seen && !showdownStage && !user.packed && (
-                <button
-                  onClick={handleSeeCards}
-                  className="absolute inset-0 m-auto h-10 w-28 rounded-full gk-btn-gold font-black text-xs inline-flex items-center justify-center gap-1.5 shadow-2xl hover:scale-105 transition"
-                >
-                  <Eye className="h-4 w-4" />
-                  SEE CARDS
-                </button>
-              )}
-            </div>
-
-            {/* Pro Bottom Action Buttons */}
-            <div className="flex flex-wrap items-center justify-center gap-2 w-full">
-              <button
-                onClick={() => handleAction(0, "PACK")}
-                disabled={!isUserTurn}
-                className="rounded-xl bg-rose-900/90 hover:bg-rose-700 disabled:opacity-35 border border-rose-500/40 px-4 py-2.5 text-xs font-black text-white"
-              >
-                PACK
-              </button>
-
-              {/* Stake 1x / 2x Stepper + Blind/Chaal Button */}
-              <div className="inline-flex items-center rounded-xl bg-emerald-500/15 border border-emerald-400/40 p-0.5">
-                <button
-                  onClick={() => setRaiseDouble(false)}
-                  disabled={!isUserTurn || !raiseDouble}
-                  className="h-9 w-8 rounded-lg bg-black/40 text-white flex items-center justify-center disabled:opacity-30 hover:bg-black/60"
-                  title="Standard 1x Stake"
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => handleAction(0, "CHAAL", raiseDouble)}
-                  disabled={!isUserTurn}
-                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 text-xs font-black text-slate-950 mx-0.5"
-                >
-                  {user.seen ? "CHAAL" : "BLIND"} {userPayAmount}
-                  {raiseDouble ? " (2x)" : ""}
-                </button>
-                <button
-                  onClick={() => setRaiseDouble(true)}
-                  disabled={!isUserTurn || raiseDouble || currentStake >= MAX_STAKE}
-                  className="h-9 w-8 rounded-lg bg-black/40 text-amber-300 flex items-center justify-center disabled:opacity-30 hover:bg-black/60"
-                  title="Double 2x Stake"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Side Show (Authentic Rule: 3+ Active & Both Seen) */}
-              {activeCount >= 3 && (
-                <button
-                  onClick={() => handleAction(0, "SIDESHOW")}
-                  disabled={!isUserTurn || !canSideShow}
-                  title={
-                    canSideShow
-                      ? "Compare cards with previous Seen player"
-                      : "Available only when both you & previous player are Seen"
-                  }
-                  className="inline-flex items-center gap-1 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-35 px-3.5 py-2.5 text-xs font-black text-white"
-                >
-                  <Swords className="h-3.5 w-3.5" />
-                  SIDE SHOW
-                </button>
-              )}
-
-              {/* SHOW (Available when exactly 2 players remain) */}
-              {activeCount === 2 && (
-                <button
-                  onClick={() => handleAction(0, "SHOW")}
-                  disabled={!isUserTurn}
-                  className="rounded-xl gk-btn-primary disabled:opacity-35 px-5 py-2.5 text-xs font-black text-white shadow-lg"
-                >
-                  SHOW ({user.seen ? currentStake * 2 : currentStake})
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+          ) : null
+        }
+      />
     </GameShell>
   );
 }
