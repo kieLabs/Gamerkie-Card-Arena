@@ -8,17 +8,54 @@ import {
   Flame,
   Repeat,
   RotateCcw,
+  Target,
   Zap,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import { createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
-const ROUND_SECONDS = 180;
-const MAX_BUSTS = 3;
+const PUZZLE21_MODES = [
+  {
+    id: "classic3m",
+    name: "3-Min Duel",
+    tag: "1v1 • 3:00",
+    desc: "Classic 1v1 21-stack race. Natural Blackjack (+550) & 5-Card Charlie (+500)!",
+    entryCoins: 200,
+    prizeCoins: 380,
+    opponents: 1,
+    seconds: 180,
+    maxBusts: 3,
+    soloTarget: 0,
+  },
+  {
+    id: "blitz2m",
+    name: "2-Min Blitz",
+    tag: "1v1 • Fast",
+    desc: "High-speed 2-minute showdown with 2-bust limit & higher prize!",
+    entryCoins: 300,
+    prizeCoins: 580,
+    opponents: 1,
+    seconds: 120,
+    maxBusts: 2,
+    soloTarget: 0,
+  },
+  {
+    id: "solo",
+    name: "Solo Pro",
+    tag: "Target 2500",
+    desc: "Solo puzzle mastery! Score 2,500+ pts or clear all 52 cards to win.",
+    entryCoins: 150,
+    prizeCoins: 320,
+    opponents: 0,
+    seconds: 240,
+    maxBusts: 3,
+    soloTarget: 2500,
+  },
+];
 
 function calcColumn21Total(cards) {
   let total = 0;
@@ -43,103 +80,140 @@ function calcColumn21Total(cards) {
 export default function Puzzle21Game({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(PUZZLE21_MODES[0]);
   const [rival, setRival] = useState(null);
+
   const [deck, setDeck] = useState([]);
   const [holdCard, setHoldCard] = useState(null);
   const [columns, setColumns] = useState([[], [], [], [], []]);
   const [undoStack, setUndoStack] = useState([]);
-  const [undosLeft, setUndosLeft] = useState(2);
+  const [undosLeft, setUndosLeft] = useState(3);
 
   const [score, setScore] = useState(0);
   const [rivalScore, setRivalScore] = useState(0);
   const [streak, setStreak] = useState(0);
   const [busts, setBusts] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(ROUND_SECONDS);
-  const [feedback, setFeedback] = useState("Tap any column to drop the active card!");
+  const [timeLeft, setTimeLeft] = useState(180);
+  const [feedback, setFeedback] = useState("Choose a 21 Puzzle mode...");
   const [result, setResult] = useState(null);
 
-  const startDuel = useCallback(
-    (opp) => {
-      deductCoins(game.entryCoins);
-      setRival(opp);
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
+      setActiveMode(mode);
+      setRival(opponents[0] || null);
       setDeck(shuffleDeck(createDeck(Date.now())));
       setHoldCard(null);
       setColumns([[], [], [], [], []]);
       setUndoStack([]);
-      setUndosLeft(2);
+      setUndosLeft(3);
       setScore(0);
       setRivalScore(0);
       setStreak(0);
       setBusts(0);
-      setTimeLeft(ROUND_SECONDS);
-      setFeedback("Hit 21, Blackjack (A+10), or 5-Card Stack! Use HOLD to save tricky cards.");
+      setTimeLeft(mode.seconds);
       setResult(null);
+      setSetupOpen(false);
+      setFeedback("Tap any column to drop the active card — build 21s & streaks!");
       soundFX.cardDeal();
     },
-    [deductCoins, game.entryCoins]
+    [deductCoins]
   );
 
-  const handleMatched = useCallback(
-    (opps) => {
-      setMatching(false);
-      startDuel(opps[0]);
-    },
-    [startDuel]
-  );
-
-  const finishDuel = useCallback(
-    (finalUserScore, finalRivalScore, reason) => {
+  const finishMatch = useCallback(
+    (finalUserScore, finalRivalScore, reason, clearedAll = false) => {
       if (result) return;
-      const userWon = finalUserScore >= finalRivalScore;
+      const isSolo = activeMode.opponents === 0;
+      const userWon = isSolo
+        ? clearedAll || finalUserScore >= activeMode.soloTarget
+        : finalUserScore >= finalRivalScore;
+
       if (userWon) {
         soundFX.winFanfare();
-        recordMatch({ won: true, coinDelta: game.prizeCoins });
+        recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
       } else {
         soundFX.loseTone();
         recordMatch({ won: false, coinDelta: 0 });
       }
+
       setResult({
         won: userWon,
-        title: userWon ? "21 Puzzle Winner!" : `${rival?.shortName} Outscored You`,
-        subtitle: `${reason} • Final Score: ${finalUserScore} vs ${finalRivalScore}`,
-        coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
-        scoreboard: [
-          { name: playerName, score: `${finalUserScore} pts`, isUser: true },
-          { name: rival?.name || "Challenger", score: `${finalRivalScore} pts` },
-        ].sort((a, b) => parseInt(b.score, 10) - parseInt(a.score, 10)),
+        title: userWon
+          ? isSolo
+            ? "Solo 21 Mastered!"
+            : "21 Puzzle Winner!"
+          : isSolo
+          ? "Target Missed"
+          : `${rival?.shortName} Outscored You`,
+        subtitle: isSolo
+          ? `${reason} • Score: ${finalUserScore} / Target ${activeMode.soloTarget}`
+          : `${reason} • Final: ${finalUserScore} vs ${finalRivalScore}`,
+        coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
+        scoreboard: isSolo
+          ? [
+              { name: playerName, score: `${finalUserScore} pts`, isUser: true },
+              { name: "Solo Target", score: `${activeMode.soloTarget} pts` },
+            ]
+          : [
+              { name: playerName, score: `${finalUserScore} pts`, isUser: true },
+              { name: rival?.name || "Challenger", score: `${finalRivalScore} pts` },
+            ].sort((a, b) => parseInt(b.score, 10) - parseInt(a.score, 10)),
       });
     },
-    [result, rival, game.entryCoins, game.prizeCoins, playerName, recordMatch]
+    [result, activeMode, rival, playerName, recordMatch]
   );
 
-  // Countdown + Live Rival Score
+  // Clean Decoupled Countdown & Realistic Rival Pacing
   useEffect(() => {
-    if (matching || result) return;
+    if (setupOpen || result) return;
     const interval = setInterval(() => {
-      setTimeLeft((prev) => (prev <= 1 ? 0 : prev - 1));
-      if (Math.random() < 0.29) {
-        setRivalScore((rs) => rs + (Math.random() > 0.68 ? 260 : 85));
+      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
+      if (activeMode.opponents > 0) {
+        setRivalScore((rs) => {
+          const r = Math.random();
+          if (r < 0.16) return rs + 240; // Rival clears a 21
+          if (r < 0.34) return rs + 55; // Rival stacks cards
+          return rs;
+        });
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [matching, result]);
+  }, [setupOpen, result, activeMode.opponents]);
 
   useEffect(() => {
-    if (!matching && !result && timeLeft === 0) {
-      finishDuel(score, rivalScore, "Time's Up!");
+    if (!setupOpen && !result && timeLeft === 0) {
+      finishMatch(score, rivalScore, "Time's Up!");
     }
-  }, [timeLeft, matching, result, score, rivalScore, finishDuel]);
+  }, [timeLeft, setupOpen, result, score, rivalScore, finishMatch]);
 
-  // HOLD / SWAP Active Card
+  // Save complete atomic snapshot (INCLUDING holdCard!)
+  const pushUndoSnapshot = () => {
+    setUndoStack((prev) => [
+      ...prev.slice(-5),
+      {
+        deck: [...deck],
+        holdCard,
+        columns: columns.map((c) => [...c]),
+        score,
+        streak,
+        busts,
+      },
+    ]);
+  };
+
+  // Fixed HOLD / SWAP (Saves Undo Snapshot too!)
   const handleHoldSwap = () => {
-    if (matching || result || deck.length === 0) return;
+    if (setupOpen || result || deck.length === 0) return;
+    if (!holdCard && deck.length <= 1) return;
+
+    pushUndoSnapshot();
     soundFX.chipClick();
     if (!holdCard) {
       const [first, ...rest] = deck;
       setHoldCard(first);
       setDeck(rest);
-      setFeedback(`Stored ${first.rank} in HOLD slot! Tap HOLD anytime to swap it back.`);
+      setFeedback(`Stored ${first.rank} in HOLD slot! Tap anytime to swap.`);
     } else {
       const [first, ...rest] = deck;
       setDeck([holdCard, ...rest]);
@@ -148,35 +222,26 @@ export default function Puzzle21Game({ game }) {
     }
   };
 
-  // Undo Last Drop
+  // Fixed Undo (Restores holdCard + deck + columns + busts cleanly)
   const handleUndo = () => {
     if (undosLeft <= 0 || undoStack.length === 0 || result) return;
-    const prev = undoStack[undoStack.length - 1];
-    setDeck(prev.deck);
-    setColumns(prev.columns);
-    setScore(prev.score);
-    setStreak(prev.streak);
-    setBusts(prev.busts);
+    const snap = undoStack[undoStack.length - 1];
+    setDeck(snap.deck);
+    setHoldCard(snap.holdCard);
+    setColumns(snap.columns);
+    setScore(snap.score);
+    setStreak(snap.streak);
+    setBusts(snap.busts);
     setUndoStack((s) => s.slice(0, -1));
     setUndosLeft((u) => u - 1);
     soundFX.cardSnap();
-    setFeedback(`Undid last move! (${undosLeft - 1} Undos remaining)`);
+    setFeedback(`Undid last move! (${undosLeft - 1} Undos left)`);
   };
 
   const handleDropInColumn = (colIdx) => {
-    if (matching || result || deck.length === 0) return;
+    if (setupOpen || result || deck.length === 0) return;
 
-    // Save snapshot for Undo
-    setUndoStack((prev) => [
-      ...prev.slice(-4),
-      {
-        deck,
-        columns: columns.map((c) => [...c]),
-        score,
-        streak,
-        busts,
-      },
-    ]);
+    pushUndoSnapshot();
 
     const currentCard = deck[0];
     const remainingDeck = deck.slice(1);
@@ -198,8 +263,8 @@ export default function Puzzle21Game({ game }) {
       soundFX.winFanfare();
       setFeedback(
         isBlackjack
-          ? `NATURAL BLACKJACK 21! (+${bonus} pts • ${nextStreak}x Streak)`
-          : `EXACT 21 CLEAR! (+${bonus} pts • ${nextStreak}x Streak)`
+          ? `BLACKJACK 21! +${bonus} pts (${nextStreak}x Streak)`
+          : `EXACT 21 CLEAR! +${bonus} pts (${nextStreak}x Streak)`
       );
     } else if (updatedCol.length === 5 && total < 21) {
       const bonus = 500 + nextStreak * 150;
@@ -207,40 +272,47 @@ export default function Puzzle21Game({ game }) {
       nextStreak += 1;
       nextCols[colIdx] = [];
       soundFX.winFanfare();
-      setFeedback(`5-CARD CHARLIE CLEAR! (+${bonus} pts • ${nextStreak}x Streak)`);
+      setFeedback(`5-CARD CHARLIE! +${bonus} pts (${nextStreak}x Streak)`);
     } else if (total > 21) {
       nextBusts += 1;
       nextStreak = 0;
       nextCols[colIdx] = [];
       soundFX.loseTone();
-      setFeedback(`Column Busted (${total})! Busts: ${nextBusts}/${MAX_BUSTS}`);
+      setFeedback(`Busted (${total})! Busts: ${nextBusts}/${activeMode.maxBusts}`);
     } else {
       nextScore += 25;
       soundFX.cardSnap();
-      setFeedback(`Column ${colIdx + 1} is now ${total}/21`);
+      setFeedback(`Col ${colIdx + 1}: ${total}/21`);
     }
 
-    // If main deck is empty but a card is still sitting in HOLD, pull it into play automatically
     let finalDeck = remainingDeck;
-    if (finalDeck.length === 0 && holdCard) {
-      finalDeck = [holdCard];
-      setHoldCard(null);
+    let nextHold = holdCard;
+    if (finalDeck.length === 0 && nextHold) {
+      finalDeck = [nextHold];
+      nextHold = null;
     }
 
     setDeck(finalDeck);
+    setHoldCard(nextHold);
     setColumns(nextCols);
     setScore(nextScore);
     setStreak(nextStreak);
     setBusts(nextBusts);
 
-    if (nextBusts >= MAX_BUSTS) {
-      finishDuel(nextScore, rivalScore + 180, "3 Busts Reached");
+    if (nextBusts >= activeMode.maxBusts) {
+      finishMatch(
+        nextScore,
+        rivalScore + 150,
+        `${activeMode.maxBusts} Busts Reached`,
+        false
+      );
     } else if (finalDeck.length === 0) {
       const timeBonus = timeLeft * 5;
-      finishDuel(
+      finishMatch(
         nextScore + timeBonus,
         rivalScore,
-        `Entire Deck Cleared! (+${timeBonus} Time Bonus)`
+        `52-Card Deck Cleared! (+${timeBonus} Time Bonus)`,
+        true
       );
     }
   };
@@ -249,67 +321,86 @@ export default function Puzzle21Game({ game }) {
   const secs = String(timeLeft % 60).padStart(2, "0");
   const activeCard = deck[0] || null;
   const nextPreview = deck[1] || null;
+  const cardsRemaining = deck.length + (holdCard ? 1 : 0);
 
   return (
     <GameShell
       game={game}
       statusText={feedback}
-      roundLabel={`${mins}:${secs} • Left ${deck.length + (holdCard ? 1 : 0)}`}
+      roundLabel={`${mins}:${secs} • Left ${cardsRemaining}`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={1}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={PUZZLE21_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-blue p-2.5 sm:p-4 gap-3">
-        {/* Top Live Scoreboard */}
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <div className="rounded-2xl bg-black/50 border border-amber-400/40 p-2 text-center">
-            <p className="text-[10px] text-amber-300 font-bold">{playerName}</p>
-            <p className="text-lg font-mono font-black text-white">{score}</p>
-          </div>
-          <div className="rounded-2xl bg-black/50 border border-white/15 p-2 flex flex-col items-center justify-center">
-            <span className="inline-flex items-center gap-1 text-sm font-mono font-black text-emerald-300">
-              <Clock className="h-4 w-4" />
-              {mins}:{secs}
-            </span>
-            <span className="inline-flex items-center gap-1 text-[10px] text-rose-300 mt-0.5">
-              <AlertTriangle className="h-3 w-3" /> Busts: {busts}/{MAX_BUSTS}
+      {/* Fixed-Viewport Zero-Scroll Board */}
+      <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-blue p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
+        {/* Ultra-Compact Top HUD Bar */}
+        <div className="shrink-0 grid grid-cols-3 gap-1.5 text-[10px] sm:text-xs">
+          <div className="rounded-xl bg-black/55 border border-amber-400/40 px-2 py-1 flex items-center justify-between">
+            <span className="truncate font-bold text-amber-300">{playerName}</span>
+            <span className="font-mono font-black text-white text-xs sm:text-sm">
+              {score}
             </span>
           </div>
-          <div className="rounded-2xl bg-black/50 border border-rose-400/40 p-2 text-center">
-            <p className="truncate text-[10px] text-rose-300 font-bold">
-              {rival?.shortName || "Challenger"}
-            </p>
-            <p className="text-lg font-mono font-black text-white">{rivalScore}</p>
+
+          <div className="rounded-xl bg-black/55 border border-white/15 px-2 py-1 flex items-center justify-center gap-2 sm:gap-3">
+            <span className="inline-flex items-center gap-1 font-mono font-black text-emerald-300">
+              <Clock className="h-3 w-3" /> {mins}:{secs}
+            </span>
+            <span className="inline-flex items-center gap-0.5 text-rose-300 font-bold">
+              <AlertTriangle className="h-3 w-3" /> {busts}/{activeMode.maxBusts}
+            </span>
+          </div>
+
+          <div className="rounded-xl bg-black/55 border border-rose-400/40 px-2 py-1 flex items-center justify-between">
+            {activeMode.opponents === 0 ? (
+              <>
+                <span className="inline-flex items-center gap-1 font-bold text-sky-300">
+                  <Target className="h-3 w-3" /> Goal
+                </span>
+                <span className="font-mono font-black text-white text-xs sm:text-sm">
+                  {activeMode.soloTarget}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="truncate font-bold text-rose-300">
+                  {rival?.shortName || "Rival"}
+                </span>
+                <span className="font-mono font-black text-white text-xs sm:text-sm">
+                  {rivalScore}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        {/* 5 Playable Columns */}
-        <div className="grid grid-cols-5 gap-1.5 sm:gap-3 flex-1 items-start pt-1">
+        {/* 5 Playable Columns (Dynamic Tight Overlap — Never Overflows!) */}
+        <div className="flex-1 min-h-0 grid grid-cols-5 gap-1 sm:gap-2 overflow-hidden">
           {columns.map((col, idx) => {
             const total = calcColumn21Total(col);
             const near21 = total >= 16 && total < 21;
+            const overlapPx = col.length >= 4 ? -36 : -30;
             return (
               <button
                 key={idx}
                 type="button"
                 onClick={() => handleDropInColumn(idx)}
-                className={`group flex flex-col items-center rounded-2xl border-2 border-dashed p-1.5 sm:p-2 min-h-[195px] sm:min-h-[240px] transition ${
+                className={`flex flex-col items-center rounded-xl border border-dashed p-1 overflow-hidden transition ${
                   near21
-                    ? "border-amber-400/80 bg-amber-500/10"
-                    : "border-white/20 hover:border-amber-400 bg-black/25 hover:bg-black/40"
+                    ? "border-amber-400 bg-amber-500/15"
+                    : "border-white/25 hover:border-amber-400 bg-black/25 hover:bg-black/40"
                 }`}
               >
                 <span
-                  className={`mb-2 rounded-full px-2 py-0.5 text-[11px] font-black ${
+                  className={`shrink-0 mb-1 rounded-full px-1.5 py-[1px] text-[9px] sm:text-[10px] font-black ${
                     near21
                       ? "bg-amber-400 text-slate-950"
                       : "bg-white/10 text-slate-200"
@@ -318,9 +409,15 @@ export default function Puzzle21Game({ game }) {
                   {total}/21
                 </span>
 
-                <div className="flex flex-col -space-y-12 sm:-space-y-14 items-center">
-                  {col.map((c) => (
-                    <PlayingCard key={c.id} card={c} size="sm" animate="animate-play" />
+                <div className="flex flex-col items-center">
+                  {col.map((c, cIdx) => (
+                    <div
+                      key={c.id}
+                      style={{ marginTop: cIdx === 0 ? 0 : overlapPx }}
+                      className="relative"
+                    >
+                      <PlayingCard card={c} size="sm" animate="animate-play" />
+                    </div>
                   ))}
                 </div>
               </button>
@@ -328,83 +425,82 @@ export default function Puzzle21Game({ game }) {
           })}
         </div>
 
-        {/* Active Card + HOLD/SWAP Slot + Undo/Submit */}
-        <div className="rounded-2xl bg-black/55 border border-white/15 p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 sm:gap-4">
-            {/* Active Card */}
-            <div className="flex flex-col items-center">
-              <span className="text-[9px] font-black text-amber-300 mb-1">PLAYING</span>
-              {activeCard ? (
-                <PlayingCard card={activeCard} size="md" animate="animate-deal" />
-              ) : (
-                <div className="w-14 h-20 rounded-lg border border-white/15" />
+        {/* Compact Bottom Dock: Active Card + HOLD/SWAP + Controls */}
+        <div className="shrink-0 rounded-xl bg-black/65 border border-white/15 px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 sm:gap-4">
+            {/* Active Playing Card */}
+            <div className="flex items-center gap-1.5">
+              <div className="flex flex-col items-center">
+                <span className="text-[7px] sm:text-[8px] font-black text-amber-300">
+                  ACTIVE
+                </span>
+                {activeCard ? (
+                  <PlayingCard card={activeCard} size="md" animate="animate-deal" />
+                ) : (
+                  <div className="gk-card-md rounded-md border border-white/15" />
+                )}
+              </div>
+
+              {/* Next Card Preview */}
+              {nextPreview && (
+                <div className="hidden xs:flex flex-col items-center opacity-70">
+                  <span className="text-[7px] font-bold text-slate-400">NEXT</span>
+                  <PlayingCard card={nextPreview} size="xs" />
+                </div>
               )}
             </div>
 
             {/* HOLD / SWAP Slot */}
             <div className="flex flex-col items-center">
-              <span className="text-[9px] font-black text-sky-300 mb-1">HOLD / SWAP</span>
+              <span className="text-[7px] sm:text-[8px] font-black text-sky-300">
+                HOLD/SWAP
+              </span>
               {holdCard ? (
-                <div className="relative">
-                  <PlayingCard
-                    card={holdCard}
-                    size="md"
-                    playable
-                    className="ring-2 ring-sky-400"
-                    onClick={handleHoldSwap}
-                  />
-                  <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-sky-500 text-slate-950 px-1.5 text-[8px] font-black">
-                    SWAP
-                  </span>
-                </div>
+                <PlayingCard
+                  card={holdCard}
+                  size="md"
+                  playable
+                  highlight
+                  onClick={handleHoldSwap}
+                />
               ) : (
                 <button
                   type="button"
                   onClick={handleHoldSwap}
                   disabled={deck.length <= 1}
-                  className="w-14 h-20 sm:w-[68px] sm:h-24 rounded-lg border-2 border-dashed border-sky-400/60 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-35 flex flex-col items-center justify-center text-sky-300 text-[10px] font-black gap-1"
+                  className="gk-card-md rounded-md border border-dashed border-sky-400/65 bg-sky-500/10 hover:bg-sky-500/20 disabled:opacity-30 flex flex-col items-center justify-center text-sky-300 text-[8px] font-black gap-0.5"
                 >
-                  <Repeat className="h-4 w-4" />
-                  <span>HOLD</span>
+                  <Repeat className="h-3 w-3" />
+                  HOLD
                 </button>
               )}
             </div>
-
-            {/* Next Card Preview */}
-            {nextPreview && (
-              <div className="hidden sm:flex flex-col items-center opacity-70">
-                <span className="text-[9px] font-bold text-slate-400 mb-1">NEXT</span>
-                <PlayingCard card={nextPreview} size="sm" />
-              </div>
-            )}
           </div>
 
-          {/* Right Controls & Streak */}
-          <div className="flex flex-col items-end gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-1 font-black text-amber-300">
-                <Flame className="h-3.5 w-3.5" /> {streak}x
+          {/* Right: Streak + Deck Count + Undo + Finish */}
+          <div className="flex flex-col items-end gap-1">
+            <div className="flex items-center gap-2 text-[10px]">
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-[1px] font-black text-amber-300">
+                <Flame className="h-3 w-3" /> {streak}x
               </span>
-              <span className="inline-flex items-center gap-1 text-slate-300 font-semibold">
-                <Zap className="h-3.5 w-3.5 text-sky-400" /> {deck.length} left
+              <span className="inline-flex items-center gap-0.5 text-slate-300 font-bold">
+                <Zap className="h-3 w-3 text-sky-400" /> {cardsRemaining}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={handleUndo}
                 disabled={undosLeft <= 0 || undoStack.length === 0}
-                className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 border border-white/15 px-3 py-1.5 text-xs font-bold text-white"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 border border-white/15 px-2.5 py-1 text-[10px] font-bold text-white"
               >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Undo ({undosLeft})
+                <RotateCcw className="h-3 w-3" /> Undo ({undosLeft})
               </button>
               <button
-                onClick={() => finishDuel(score, rivalScore, "Submitted Score")}
-                className="inline-flex items-center gap-1 rounded-xl gk-btn-gold px-3.5 py-1.5 text-xs font-black"
+                onClick={() => finishMatch(score, rivalScore, "Submitted Score")}
+                className="inline-flex items-center gap-1 rounded-lg gk-btn-gold px-3 py-1 text-[10px] font-black"
               >
-                <Flag className="h-3.5 w-3.5" />
-                Finish
+                <Flag className="h-3 w-3" /> Finish
               </button>
             </div>
           </div>
