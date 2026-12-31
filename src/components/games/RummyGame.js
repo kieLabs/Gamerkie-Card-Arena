@@ -15,11 +15,12 @@ import {
   XCircle,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
+import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import {
-  createDeck,
+  createDeckWithJokers,
   shuffleDeck,
   sortHandBySuit,
   evaluateRummyGroups,
@@ -28,13 +29,41 @@ import {
 } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
-const FORMATS = [
-  { id: "points", label: "Points" },
-  { id: "pool", label: "101 Pool" },
-  { id: "deals", label: "2 Deals" },
+const RUMMY_MODES = [
+  {
+    id: "points",
+    name: "Points Rummy",
+    tag: "1 Deal • Fast",
+    desc: "Fast single-deal 13-card Rummy with Wild & Printed Jokers.",
+    entryCoins: 250,
+    prizeCoins: 850,
+    opponents: 3,
+  },
+  {
+    id: "pool101",
+    name: "101 Pool",
+    tag: "Elimination",
+    desc: "Multi-deal survival! Stay under 101 points while rivals get eliminated.",
+    entryCoins: 400,
+    prizeCoins: 1450,
+    opponents: 3,
+  },
+  {
+    id: "deals2",
+    name: "2 Deals Rummy",
+    tag: "Best of 2",
+    desc: "Play 2 full deals back-to-back. Lowest combined score wins the pot.",
+    entryCoins: 300,
+    prizeCoins: 1050,
+    opponents: 3,
+  },
 ];
 
 const TURN_SECONDS = 30;
+
+function isAnyJoker(card, wildRank) {
+  return !!card?.isPrintedJoker || card?.suit === "joker" || (wildRank && card?.rank === wildRank);
+}
 
 function smartAutoGroup(cards, wildRank) {
   const sorted = sortHandBySuit(cards);
@@ -42,8 +71,8 @@ function smartAutoGroup(cards, wildRank) {
   const jokers = [];
 
   sorted.forEach((c) => {
-    if (wildRank && c.rank === wildRank) jokers.push(c);
-    else bySuit[c.suit].push(c);
+    if (isAnyJoker(c, wildRank)) jokers.push(c);
+    else if (bySuit[c.suit]) bySuit[c.suit].push(c);
   });
 
   const groups = Object.values(bySuit).filter((g) => g.length > 0);
@@ -51,12 +80,20 @@ function smartAutoGroup(cards, wildRank) {
   return groups.length > 0 ? groups : [sorted];
 }
 
+// Evaluates opponent hand realistically into sequences & sets
+function evaluateOpponentHand(hand, wildRank) {
+  const groups = smartAutoGroup(hand, wildRank);
+  const res = evaluateRummyGroups(groups, wildRank);
+  return res;
+}
+
 export default function RummyGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [format, setFormat] = useState("points");
-  const [matching, setMatching] = useState(true);
-  const [opponents, setOpponents] = useState([]);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(RUMMY_MODES[0]);
+  const [players, setPlayers] = useState([]); // [{ id, name, shortName, initials, avatarColor, isUser, totalPts, eliminated }]
+  const [dealNumber, setDealNumber] = useState(1);
 
   const [stock, setStock] = useState([]);
   const [discardPile, setDiscardPile] = useState([]);
@@ -64,55 +101,87 @@ export default function RummyGame({ game }) {
   const [finishCard, setFinishCard] = useState(null);
 
   const [userGroups, setUserGroups] = useState([]);
-  const [oppHands, setOppHands] = useState([]);
+  const [oppHands, setOppHands] = useState({}); // { [playerId]: Card[] }
   const [selectedIds, setSelectedIds] = useState([]);
 
-  // turnIndex: 0 = user, 1..3 = opponents
-  const [turnIndex, setTurnIndex] = useState(0);
-  // phase: DRAW | DISCARD | USER_FINISH_REVIEW | OPP_DECLARED_REVIEW
+  const [turnIdx, setTurnIdx] = useState(0); // Index inside `players`
+  // phase: DRAW | DISCARD | USER_FINISH_REVIEW | OPP_DECLARED_REVIEW | DEAL_SUMMARY
   const [phase, setPhase] = useState("DRAW");
-  const [declaringOpp, setDeclaringOpp] = useState(null);
+  const [declaringPlayer, setDeclaringPlayer] = useState(null);
+  const [dealSummaryRows, setDealSummaryRows] = useState([]);
   const [turnCount, setTurnCount] = useState(0);
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
-  const [statusText, setStatusText] = useState("Matching Rummy table...");
+  const [statusText, setStatusText] = useState("Select a Rummy mode to start...");
   const [result, setResult] = useState(null);
 
-  const startDeal = useCallback(
-    (matchedOpps) => {
-      deductCoins(game.entryCoins);
-      const doubleDeck = shuffleDeck([...createDeck(0), ...createDeck(1)]);
+  const startDeal = useCallback((tablePlayers, dNum, modeObj) => {
+    const doubleDeck = shuffleDeck([
+      ...createDeckWithJokers(0),
+      ...createDeckWithJokers(1),
+    ]);
 
-      const uHand = doubleDeck.splice(0, 13);
-      const oHands = matchedOpps.map(() => doubleDeck.splice(0, 13));
-      const wild = doubleDeck.pop();
-      const firstOpen = doubleDeck.pop();
+    // Pick a non-printed-joker card as the Cut Wild Joker
+    let wildIdx = doubleDeck.findIndex((c) => !c.isPrintedJoker);
+    if (wildIdx < 0) wildIdx = 0;
+    const [wild] = doubleDeck.splice(wildIdx, 1);
 
-      setStock(doubleDeck);
-      setDiscardPile([firstOpen]);
-      setWildCard(wild);
-      setFinishCard(null);
-      setUserGroups(smartAutoGroup(uHand, wild.rank));
-      setOppHands(oHands);
-      setSelectedIds([]);
-      setTurnIndex(0);
-      setPhase("DRAW");
-      setDeclaringOpp(null);
-      setTurnCount(0);
-      setTurnTimer(TURN_SECONDS);
+    const uHand = doubleDeck.splice(0, 13);
+    const nextOppHands = {};
+    tablePlayers.forEach((p) => {
+      if (!p.isUser && !p.eliminated) {
+        nextOppHands[p.id] = doubleDeck.splice(0, 13);
+      }
+    });
+    const firstOpen = doubleDeck.pop();
+
+    setStock(doubleDeck);
+    setDiscardPile([firstOpen]);
+    setWildCard(wild);
+    setFinishCard(null);
+    setUserGroups(smartAutoGroup(uHand, wild.rank));
+    setOppHands(nextOppHands);
+    setSelectedIds([]);
+    setDealNumber(dNum);
+    setTurnIdx(0);
+    setPhase("DRAW");
+    setDeclaringPlayer(null);
+    setDealSummaryRows([]);
+    setTurnCount(0);
+    setTurnTimer(TURN_SECONDS);
+    setStatusText(
+      `Deal #${dNum} (${modeObj.name}): Draw from Closed Deck or Open Pile`
+    );
+    soundFX.cardDeal();
+  }, []);
+
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
+      const tablePlayers = [
+        {
+          id: "user",
+          name: playerName,
+          shortName: playerName,
+          initials: playerName.slice(0, 2).toUpperCase(),
+          avatarColor: "from-amber-400 to-rose-600",
+          isUser: true,
+          totalPts: 0,
+          eliminated: false,
+        },
+        ...opponents.map((o) => ({
+          ...o,
+          isUser: false,
+          totalPts: 0,
+          eliminated: false,
+        })),
+      ];
+      setActiveMode(mode);
+      setPlayers(tablePlayers);
       setResult(null);
-      setStatusText("Your Turn: Draw a card from Closed Deck or Open Pile");
-      soundFX.cardDeal();
+      setSetupOpen(false);
+      startDeal(tablePlayers, 1, mode);
     },
-    [deductCoins, game.entryCoins]
-  );
-
-  const handleMatched = useCallback(
-    (matchedOpps) => {
-      setOpponents(matchedOpps);
-      setMatching(false);
-      startDeal(matchedOpps);
-    },
-    [startDeal]
+    [deductCoins, playerName, startDeal]
   );
 
   const flatUserCards = useMemo(() => userGroups.flat(), [userGroups]);
@@ -130,6 +199,19 @@ export default function RummyGame({ game }) {
     return evaluateRummyGroups(userGroups, wildCard.rank);
   }, [userGroups, wildCard]);
 
+  const getNextActivePlayerIdx = useCallback(
+    (fromIdx, list = players) => {
+      if (!list.length) return 0;
+      let idx = (fromIdx + 1) % list.length;
+      for (let step = 0; step < list.length; step++) {
+        if (!list[idx].eliminated) return idx;
+        idx = (idx + 1) % list.length;
+      }
+      return 0;
+    },
+    [players]
+  );
+
   const getSafeStock = (currStock, currDiscard) => {
     if (currStock.length > 0) return { nextStock: currStock, nextDiscard: currDiscard };
     if (currDiscard.length <= 1) return { nextStock: [], nextDiscard: currDiscard };
@@ -137,6 +219,128 @@ export default function RummyGame({ game }) {
     const recycled = shuffleDeck(currDiscard.slice(0, -1));
     return { nextStock: recycled, nextDiscard: [top] };
   };
+
+  // ==========================================
+  // SETTLE DEAL (Handles Points, 101 Pool & 2 Deals!)
+  // ==========================================
+  const concludeDeal = useCallback(
+    (winnerId, userDealPts, headlineReason) => {
+      const dealScores = {};
+      const updatedPlayers = players.map((p) => {
+        if (p.eliminated) {
+          dealScores[p.id] = 0;
+          return p;
+        }
+        let dPts = 0;
+        if (p.id === winnerId) {
+          dPts = 0;
+        } else if (p.isUser) {
+          dPts = userDealPts;
+        } else {
+          const ev = evaluateOpponentHand(oppHands[p.id] || [], wildCard?.rank);
+          dPts = Math.max(8, Math.min(80, ev.deadwood || 28));
+        }
+        dealScores[p.id] = dPts;
+        const nextTotal = p.totalPts + dPts;
+        const isOut = activeMode.id === "pool101" && nextTotal >= 101;
+        return {
+          ...p,
+          totalPts: nextTotal,
+          eliminated: p.eliminated || isOut,
+        };
+      });
+
+      setPlayers(updatedPlayers);
+
+      const summary = updatedPlayers.map((p) => ({
+        id: p.id,
+        name: p.name,
+        isUser: p.isUser,
+        dealPts: dealScores[p.id],
+        totalPts: p.totalPts,
+        eliminated: p.eliminated,
+        wonDeal: p.id === winnerId,
+      }));
+      setDealSummaryRows(summary);
+
+      const userObj = updatedPlayers[0];
+      const survivingOpps = updatedPlayers.slice(1).filter((p) => !p.eliminated);
+
+      // Check Match End Conditions per Mode
+      let matchOver = false;
+      let userWonMatch = false;
+      let matchTitle = headlineReason;
+      let matchSubtitle = "";
+
+      if (activeMode.id === "points") {
+        matchOver = true;
+        userWonMatch = winnerId === "user";
+        matchTitle = userWonMatch ? "Valid Rummy Declaration!" : headlineReason;
+        matchSubtitle = userWonMatch
+          ? "Zero deadwood! You won the Points Rummy table."
+          : `You finished with ${userDealPts} points.`;
+      } else if (activeMode.id === "pool101") {
+        if (userObj.eliminated) {
+          matchOver = true;
+          userWonMatch = false;
+          matchTitle = "Eliminated from 101 Pool";
+          matchSubtitle = `Your cumulative score reached ${userObj.totalPts} pts (Limit: 101).`;
+        } else if (survivingOpps.length === 0) {
+          matchOver = true;
+          userWonMatch = true;
+          matchTitle = "101 Pool Champion!";
+          matchSubtitle = `All rivals crossed 101 pts! Your total: ${userObj.totalPts} pts.`;
+        }
+      } else if (activeMode.id === "deals2") {
+        if (dealNumber >= 2) {
+          matchOver = true;
+          const sorted = [...updatedPlayers].sort((a, b) => a.totalPts - b.totalPts);
+          userWonMatch = sorted[0].isUser;
+          matchTitle = userWonMatch
+            ? "2-Deals Rummy Champion!"
+            : `${sorted[0].name} Won 2-Deals`;
+          matchSubtitle = `Lowest 2-Deal Total: ${sorted[0].totalPts} pts (Yours: ${userObj.totalPts} pts).`;
+        }
+      }
+
+      if (matchOver) {
+        if (userWonMatch) {
+          soundFX.winFanfare();
+          recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
+        } else {
+          soundFX.loseTone();
+          recordMatch({ won: false, coinDelta: 0 });
+        }
+
+        const scoreboard = [...updatedPlayers]
+          .sort((a, b) => a.totalPts - b.totalPts)
+          .map((p) => ({
+            name: `${p.name}${p.eliminated ? " (Out)" : ""}`,
+            score:
+              activeMode.id === "points"
+                ? `${dealScores[p.id]} pts`
+                : `${p.totalPts} pts`,
+            isUser: p.isUser,
+          }));
+
+        setResult({
+          won: userWonMatch,
+          title: matchTitle,
+          subtitle: matchSubtitle,
+          coinDelta: userWonMatch ? activeMode.prizeCoins : -activeMode.entryCoins,
+          scoreboard,
+        });
+      } else {
+        if (winnerId === "user") soundFX.winFanfare();
+        else soundFX.chipClick();
+        setPhase("DEAL_SUMMARY");
+        setStatusText(
+          `Deal #${dealNumber} Complete! ${headlineReason} — Tap Next Deal to continue.`
+        );
+      }
+    },
+    [players, oppHands, wildCard, activeMode, dealNumber, recordMatch]
+  );
 
   // ==========================================
   // CARD ARRANGE & GROUPING CONTROLS
@@ -148,7 +352,6 @@ export default function RummyGame({ game }) {
     );
   };
 
-  // Move single selected card Left (-1) or Right (+1) inside or across groups
   const handleMoveCard = (dir) => {
     if (selectedIds.length !== 1) return;
     const targetId = selectedIds[0];
@@ -184,7 +387,6 @@ export default function RummyGame({ game }) {
     setUserGroups(nextGroups.filter((g) => g.length > 0));
   };
 
-  // Create a new group from selected cards
   const handleCreateGroup = () => {
     if (selectedIds.length < 1) return;
     soundFX.cardDeal();
@@ -205,7 +407,6 @@ export default function RummyGame({ game }) {
     setSelectedIds([]);
   };
 
-  // Add selected card(s) directly into an existing group
   const handleAddToGroup = (targetGroupIdx) => {
     if (selectedIds.length === 0) return;
     soundFX.cardSnap();
@@ -218,7 +419,6 @@ export default function RummyGame({ game }) {
       });
       return stay;
     });
-
     stripped[targetGroupIdx] = [...stripped[targetGroupIdx], ...picked].sort(
       (a, b) => a.value - b.value
     );
@@ -233,41 +433,44 @@ export default function RummyGame({ game }) {
   };
 
   // ==========================================
-  // DRAW / DISCARD / FINISH / SUBMIT FLOW
+  // DRAW / DISCARD / FINISH / SUBMIT
   // ==========================================
-  const handleUserDraw = (source) => {
-    if (turnIndex !== 0 || phase !== "DRAW" || result) return;
-    const { nextStock, nextDiscard } = getSafeStock(stock, discardPile);
-    let drawn = null;
+  const handleUserDraw = useCallback(
+    (source) => {
+      if (turnIdx !== 0 || phase !== "DRAW" || result) return;
+      const { nextStock, nextDiscard } = getSafeStock(stock, discardPile);
+      let drawn = null;
 
-    if (source === "stock" && nextStock.length > 0) {
-      const sCopy = [...nextStock];
-      drawn = sCopy.pop();
-      setStock(sCopy);
-      setDiscardPile(nextDiscard);
-    } else if (source === "discard" && nextDiscard.length > 0) {
-      const dCopy = [...nextDiscard];
-      drawn = dCopy.pop();
-      setDiscardPile(dCopy);
-      setStock(nextStock);
-    }
+      if (source === "stock" && nextStock.length > 0) {
+        const sCopy = [...nextStock];
+        drawn = sCopy.pop();
+        setStock(sCopy);
+        setDiscardPile(nextDiscard);
+      } else if (source === "discard" && nextDiscard.length > 0) {
+        const dCopy = [...nextDiscard];
+        drawn = dCopy.pop();
+        setDiscardPile(dCopy);
+        setStock(nextStock);
+      }
+      if (!drawn) return;
 
-    if (!drawn) return;
-    soundFX.cardSnap();
-    setUserGroups((prev) => {
-      const copy = prev.map((g) => [...g]);
-      if (copy.length === 0) return [[drawn]];
-      copy[copy.length - 1].push(drawn);
-      return copy;
-    });
-    setPhase("DISCARD");
-    setTurnTimer(TURN_SECONDS);
-    setStatusText("Arrange your cards, select 1 card and tap Discard or Finish & Declare");
-  };
+      soundFX.cardSnap();
+      setUserGroups((prev) => {
+        const copy = prev.map((g) => [...g]);
+        if (copy.length === 0) return [[drawn]];
+        copy[copy.length - 1].push(drawn);
+        return copy;
+      });
+      setPhase("DISCARD");
+      setTurnTimer(TURN_SECONDS);
+      setStatusText("Arrange cards, select 1 card & tap Discard or Finish");
+    },
+    [turnIdx, phase, result, stock, discardPile]
+  );
 
   const handleUserDiscard = useCallback(
     (explicitId = null) => {
-      if (turnIndex !== 0 || phase !== "DISCARD" || result) return;
+      if (turnIdx !== 0 || phase !== "DISCARD" || result) return;
       const targetId = explicitId || (selectedIds.length === 1 ? selectedIds[0] : null);
       if (!targetId) return;
 
@@ -290,16 +493,15 @@ export default function RummyGame({ game }) {
       setDiscardPile((prev) => [...prev, discarded]);
       setSelectedIds([]);
       setTurnCount((c) => c + 1);
-      setTurnIndex(1);
+      setTurnIdx(getNextActivePlayerIdx(0));
       setPhase("DRAW");
       setTurnTimer(TURN_SECONDS);
     },
-    [turnIndex, phase, result, selectedIds, userGroups]
+    [turnIdx, phase, result, selectedIds, userGroups, getNextActivePlayerIdx]
   );
 
-  // Move selected 14th card to Finish Slot -> Enter Arrange & Submit Review
   const handleStartFinish = () => {
-    if (turnIndex !== 0 || phase !== "DISCARD" || selectedIds.length !== 1 || result) return;
+    if (turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1 || result) return;
     const targetId = selectedIds[0];
     let picked = null;
     const updated = userGroups
@@ -321,10 +523,9 @@ export default function RummyGame({ game }) {
     setSelectedIds([]);
     setPhase("USER_FINISH_REVIEW");
     setTurnTimer(TURN_SECONDS);
-    setStatusText("Verify your 13 arranged cards & tap SUBMIT DECLARATION!");
+    setStatusText("Verify your 13 arranged cards & tap SUBMIT!");
   };
 
-  // Cancel Finish -> Return card from Finish Slot back into hand
   const handleCancelFinish = () => {
     if (phase !== "USER_FINISH_REVIEW" || !finishCard) return;
     soundFX.cardSnap();
@@ -339,172 +540,123 @@ export default function RummyGame({ game }) {
     setStatusText("Finish cancelled. Select 1 card to Discard or Finish.");
   };
 
-  // Final Submit Declaration (for both User Finish & Opponent Declared Review)
   const handleSubmitDeclaration = useCallback(() => {
     if (result) return;
-
     if (phase === "USER_FINISH_REVIEW") {
       if (evalResult.canDeclare) {
-        soundFX.winFanfare();
-        recordMatch({ won: true, coinDelta: game.prizeCoins });
-        setResult({
-          won: true,
-          title: "Valid Rummy Declaration!",
-          subtitle: `Perfect 0 deadwood in ${FORMATS.find((f) => f.id === format)?.label} Rummy!`,
-          coinDelta: game.prizeCoins,
-          scoreboard: [
-            { name: `${playerName} (Declared)`, score: "0 pts (Winner)", isUser: true },
-            ...opponents.map((o, i) => ({
-              name: o.name,
-              score: `${22 + (i + 1) * 15} pts`,
-            })),
-          ],
-        });
+        concludeDeal("user", 0, "You Declared Valid Rummy!");
       } else {
-        // Invalid declaration penalty (80 pts in Indian Rummy)
-        soundFX.loseTone();
-        recordMatch({ won: false, coinDelta: 0 });
-        setResult({
-          won: false,
-          title: "Invalid Declaration (80 pts Penalty)",
-          subtitle: `Your melds had ${evalResult.deadwood} unmatched points (Need 1 Pure Seq + 2nd Seq & 0 Deadwood).`,
-          coinDelta: -game.entryCoins,
-          scoreboard: [
-            { name: opponents[0]?.name || "Table Winner", score: "0 pts (Winner)" },
-            { name: playerName, score: "80 pts (Invalid)", isUser: true },
-          ],
-        });
+        const fallbackWinner =
+          players.find((p) => !p.isUser && !p.eliminated)?.id || "user";
+        concludeDeal(fallbackWinner, 80, "Invalid Declaration (80 pts Penalty)");
       }
       return;
     }
 
     if (phase === "OPP_DECLARED_REVIEW") {
-      soundFX.loseTone();
-      recordMatch({ won: false, coinDelta: 0 });
-      setResult({
-        won: false,
-        title: `${declaringOpp?.name || "Opponent"} Declared Rummy!`,
-        subtitle: `You arranged & submitted your hand for ${evalResult.deadwood} points.`,
-        coinDelta: -game.entryCoins,
-        scoreboard: [
-          { name: `${declaringOpp?.name} (Declared)`, score: "0 pts (Winner)" },
-          { name: playerName, score: `${evalResult.deadwood} pts`, isUser: true },
-          ...opponents
-            .filter((o) => o.id !== declaringOpp?.id)
-            .map((o, i) => ({
-              name: o.name,
-              score: `${34 + i * 18} pts`,
-            })),
-        ].sort((a, b) => parseInt(a.score, 10) - parseInt(b.score, 10)),
-      });
+      concludeDeal(
+        declaringPlayer?.id || players[1]?.id,
+        evalResult.deadwood,
+        `${declaringPlayer?.name || "Opponent"} Declared Rummy!`
+      );
     }
-  }, [
-    result,
-    phase,
-    evalResult,
-    format,
-    game.entryCoins,
-    game.prizeCoins,
-    opponents,
-    declaringOpp,
-    playerName,
-    recordMatch,
-  ]);
+  }, [result, phase, evalResult, concludeDeal, players, declaringPlayer]);
 
   const handleDrop = () => {
-    if (result) return;
-    soundFX.loseTone();
+    if (result || phase === "DEAL_SUMMARY") return;
     const dropPts = turnCount === 0 ? 20 : 40;
-    recordMatch({ won: false, coinDelta: 0 });
-    setResult({
-      won: false,
-      title: turnCount === 0 ? "First Drop (20 pts)" : "Middle Drop (40 pts)",
-      subtitle: "You safely dropped the hand before showdown.",
-      coinDelta: -game.entryCoins,
-      scoreboard: [
-        { name: opponents[0]?.name || "Table Winner", score: "0 pts" },
-        { name: playerName, score: `${dropPts} pts (Dropped)`, isUser: true },
-      ],
-    });
+    const winner = players.find((p) => !p.isUser && !p.eliminated);
+    concludeDeal(
+      winner?.id || "user",
+      dropPts,
+      turnCount === 0 ? "First Drop (20 pts)" : "Middle Drop (40 pts)"
+    );
   };
 
-  // Turn Countdown Timer (Prevents hanging; auto-submits during review)
+  // ==========================================
+  // CLEAN REACT TIMER (Zero Side-Effects Inside setState!)
+  // ==========================================
+  const isUserClockActive =
+    !setupOpen &&
+    !result &&
+    phase !== "DEAL_SUMMARY" &&
+    (turnIdx === 0 || phase === "USER_FINISH_REVIEW" || phase === "OPP_DECLARED_REVIEW");
+
   useEffect(() => {
-    if (matching || result) return;
-    const isUserClock =
-      turnIndex === 0 || phase === "USER_FINISH_REVIEW" || phase === "OPP_DECLARED_REVIEW";
-    if (!isUserClock) return;
-
-    const interval = setInterval(() => {
-      setTurnTimer((prev) => {
-        if (prev <= 1) {
-          if (phase === "OPP_DECLARED_REVIEW" || phase === "USER_FINISH_REVIEW") {
-            handleSubmitDeclaration();
-          } else if (phase === "DISCARD" && flatUserCards.length > 13) {
-            handleUserDiscard(flatUserCards[flatUserCards.length - 1].id);
-          }
-          return TURN_SECONDS;
-        }
-        return prev - 1;
-      });
+    if (!isUserClockActive) return;
+    const id = setInterval(() => {
+      setTurnTimer((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
+    return () => clearInterval(id);
+  }, [isUserClockActive]);
 
-    return () => clearInterval(interval);
+  useEffect(() => {
+    if (!isUserClockActive || turnTimer > 0) return;
+    if (phase === "OPP_DECLARED_REVIEW" || phase === "USER_FINISH_REVIEW") {
+      handleSubmitDeclaration();
+    } else if (phase === "DRAW") {
+      handleUserDraw("stock");
+    } else if (phase === "DISCARD" && flatUserCards.length > 0) {
+      handleUserDiscard(flatUserCards[flatUserCards.length - 1].id);
+    }
   }, [
-    matching,
-    result,
-    turnIndex,
+    isUserClockActive,
+    turnTimer,
     phase,
     flatUserCards,
     handleSubmitDeclaration,
+    handleUserDraw,
     handleUserDiscard,
   ]);
 
-  // Opponents turn loop
+  // ==========================================
+  // OPPONENTS SMART TURN LOOP
+  // ==========================================
   useEffect(() => {
     if (
-      matching ||
+      setupOpen ||
       result ||
-      turnIndex === 0 ||
+      turnIdx === 0 ||
       phase === "USER_FINISH_REVIEW" ||
       phase === "OPP_DECLARED_REVIEW" ||
-      opponents.length === 0
+      phase === "DEAL_SUMMARY" ||
+      !players[turnIdx]
     ) {
       return;
     }
 
-    const currOpp = opponents[turnIndex - 1];
-    setStatusText(`${currOpp.name} is playing...`);
+    const currOpp = players[turnIdx];
+    if (currOpp.eliminated) {
+      setTurnIdx(getNextActivePlayerIdx(turnIdx));
+      return;
+    }
+
+    setStatusText(`${currOpp.shortName} is playing...`);
 
     const timer = setTimeout(() => {
-      const oppIdx = turnIndex - 1;
-      const hand = [...(oppHands[oppIdx] || [])];
+      const hand = [...(oppHands[currOpp.id] || [])];
       const { nextStock, nextDiscard } = getSafeStock(stock, discardPile);
-
       let updatedStock = [...nextStock];
       let updatedDiscard = [...nextDiscard];
       let drawn = null;
 
       const topD = updatedDiscard[updatedDiscard.length - 1];
-      const wantsDiscard =
+      const wantsOpen =
         topD &&
-        (topD.rank === wildCard?.rank ||
+        (isAnyJoker(topD, wildCard?.rank) ||
           hand.some(
             (c) => c.suit === topD.suit && Math.abs(c.value - topD.value) === 1
           ));
 
-      if (wantsDiscard && Math.random() > 0.45) {
-        drawn = updatedDiscard.pop();
-      } else if (updatedStock.length > 0) {
-        drawn = updatedStock.pop();
-      }
-
+      if (wantsOpen && Math.random() > 0.4) drawn = updatedDiscard.pop();
+      else if (updatedStock.length > 0) drawn = updatedStock.pop();
       if (drawn) hand.push(drawn);
 
+      // Discard highest deadwood non-joker card
       let dropIdx = 0;
       let highestPts = -1;
       hand.forEach((c, i) => {
-        if (c.rank === wildCard?.rank) return;
+        if (isAnyJoker(c, wildCard?.rank)) return;
         const pts = RUMMY_POINTS[c.rank] || 0;
         if (pts > highestPts) {
           highestPts = pts;
@@ -518,420 +670,411 @@ export default function RummyGame({ game }) {
       soundFX.cardSnap();
       setStock(updatedStock);
       setDiscardPile(updatedDiscard);
-      setOppHands((prev) => prev.map((h, i) => (i === oppIdx ? hand : h)));
+      setOppHands((prev) => ({ ...prev, [currOpp.id]: hand }));
 
-      // Realistic opponent declaration -> Gives User Arrange & Submit review phase!
-      if (turnCount >= 10 && Math.random() < 0.13) {
+      const oppEval = evaluateOpponentHand(hand, wildCard?.rank);
+      const canOppDeclare =
+        oppEval.canDeclare ||
+        (turnCount >= 11 && oppEval.deadwood <= 28 && Math.random() < 0.16);
+
+      if (canOppDeclare) {
         soundFX.turnAlert();
-        setDeclaringOpp(currOpp);
+        setDeclaringPlayer(currOpp);
         setFinishCard(thrown || null);
         setPhase("OPP_DECLARED_REVIEW");
         setTurnTimer(TURN_SECONDS);
         setStatusText(
-          `${currOpp.name} DECLARED! Arrange your 13 cards to minimize points & Submit!`
+          `${currOpp.shortName} DECLARED! Arrange your 13 cards & Submit!`
         );
         return;
       }
 
-      const nextTurn = (turnIndex + 1) % (opponents.length + 1);
-      setTurnIndex(nextTurn);
-      if (nextTurn === 0) {
+      const nextIdx = getNextActivePlayerIdx(turnIdx);
+      setTurnIdx(nextIdx);
+      if (nextIdx === 0) {
         setPhase("DRAW");
         setTurnTimer(TURN_SECONDS);
         setStatusText("Your Turn: Draw from Closed Deck or Open Pile");
         soundFX.turnAlert();
       }
-    }, 900);
+    }, 850);
 
     return () => clearTimeout(timer);
   }, [
-    matching,
+    setupOpen,
     result,
-    turnIndex,
+    turnIdx,
     phase,
-    opponents,
+    players,
     oppHands,
     stock,
     discardPile,
     wildCard,
     turnCount,
+    getNextActivePlayerIdx,
   ]);
 
   const topDiscard = discardPile[discardPile.length - 1] || null;
-  const isReviewMode = phase === "USER_FINISH_REVIEW" || phase === "OPP_DECLARED_REVIEW";
+  const isReviewMode =
+    phase === "USER_FINISH_REVIEW" || phase === "OPP_DECLARED_REVIEW";
+  const oppLeft = players[1] || null;
+  const oppTop = players[2] || null;
+  const oppRight = players[3] || null;
+
+  const renderOppSeat = (opp, seatIdx, align) =>
+    opp ? (
+      <PlayerSeatBadge
+        player={opp}
+        align={align}
+        active={!isReviewMode && phase !== "DEAL_SUMMARY" && turnIdx === seatIdx}
+        folded={opp.eliminated}
+        winner={declaringPlayer?.id === opp.id}
+        subtitle={
+          opp.eliminated
+            ? "Eliminated"
+            : activeMode.id === "points"
+            ? `${oppHands[opp.id]?.length || 13} cards`
+            : `${opp.totalPts} pts`
+        }
+        badgeText={declaringPlayer?.id === opp.id ? "DECLARED ✓" : ""}
+        badgeTone="emerald"
+      />
+    ) : null;
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`${FORMATS.find((f) => f.id === format)?.label} • ${evalResult.deadwood} pts`}
+      roundLabel={`${activeMode.name}${activeMode.id !== "points" ? ` • D${dealNumber}` : ""} • ${evalResult.deadwood} pts`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
-      headerExtra={
-        <div className="hidden lg:flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
-          {FORMATS.map((f) => (
-            <button
-              key={f.id}
-              onClick={() => setFormat(f.id)}
-              className={`rounded-lg px-2 py-1 text-[10px] font-bold transition ${
-                format === f.id
-                  ? "bg-rose-600 text-white"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      }
+      onPlayAgain={() => setSetupOpen(true)}
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={3}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={RUMMY_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      {/* Pro Arena Felt Table */}
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
-        {/* Opponents Row */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          {opponents.map((opp, i) => {
-            const active = !isReviewMode && turnIndex === i + 1;
-            const isDeclarer = declaringOpp?.id === opp.id;
-            return (
-              <div
-                key={opp.id}
-                className={`rounded-2xl bg-black/50 border px-2.5 py-1.5 flex items-center gap-2 transition ${
-                  isDeclarer
-                    ? "border-emerald-400 ring-2 ring-emerald-400"
-                    : active
-                    ? "border-amber-400 animate-turn-ring"
-                    : "border-white/10"
-                }`}
-              >
-                <div
-                  className={`h-8 w-8 shrink-0 rounded-full bg-gradient-to-br ${opp.avatarColor} flex items-center justify-center text-[11px] font-black text-white`}
-                >
-                  {opp.initials}
-                </div>
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-bold text-white">{opp.shortName}</p>
-                  <p className="text-[10px] text-emerald-300">
-                    {isDeclarer ? "DECLARED ✓" : `${oppHands[i]?.length || 13} cards`}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Center Deck, Wild Joker, Open Pile & Finish Slot */}
-        <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-7 py-1">
-          {/* Wild Joker */}
-          {wildCard && (
-            <div className="flex flex-col items-center gap-1">
-              <span className="text-[9px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1">
-                <Sparkles className="h-3 w-3" /> Joker ({wildCard.rank})
-              </span>
-              <PlayingCard card={wildCard} isWild size="sm" />
-            </div>
-          )}
-
-          {/* Closed Deck */}
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-[9px] font-bold uppercase text-slate-200">
-              Closed ({stock.length})
-            </span>
-            <div
-              className={
-                turnIndex === 0 && phase === "DRAW"
-                  ? "ring-2 ring-amber-400 rounded-lg animate-pulse"
-                  : ""
-              }
-            >
-              <PlayingCard
-                faceDown
-                size="md"
-                onClick={() => handleUserDraw("stock")}
-              />
-            </div>
-          </div>
-
-          {/* Open Discard Pile */}
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-[9px] font-bold uppercase text-slate-200">
-              Open Pile
-            </span>
-            <div
-              className={
-                turnIndex === 0 && phase === "DRAW"
-                  ? "ring-2 ring-emerald-400 rounded-lg"
-                  : ""
-              }
-            >
-              {topDiscard ? (
-                <PlayingCard
-                  card={topDiscard}
-                  isWild={wildCard && topDiscard.rank === wildCard.rank}
-                  playable={turnIndex === 0 && phase === "DRAW"}
-                  size="md"
-                  animate="animate-play"
-                  onClick={() => handleUserDraw("discard")}
-                />
-              ) : (
-                <div className="w-14 h-20 rounded-lg border-2 border-dashed border-white/25" />
-              )}
-            </div>
-          </div>
-
-          {/* Finish Slot */}
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-[9px] font-black uppercase text-rose-300">
-              Finish Slot
-            </span>
-            {finishCard ? (
-              <PlayingCard
-                card={finishCard}
-                isWild={wildCard && finishCard.rank === wildCard.rank}
-                size="md"
-                className="ring-2 ring-rose-500"
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={handleStartFinish}
-                disabled={turnIndex !== 0 || phase !== "DISCARD" || selectedIds.length !== 1}
-                className="w-14 h-20 sm:w-[68px] sm:h-24 rounded-lg border-2 border-dashed border-amber-400/50 bg-black/30 flex flex-col items-center justify-center text-[10px] font-black text-amber-300 hover:bg-amber-400/10 disabled:opacity-45 transition"
-              >
-                <span>FINISH</span>
-                <span className="text-[8px] font-normal text-slate-300">Slot</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Review / Submit Declaration Banner */}
-        {isReviewMode && (
-          <div className="rounded-2xl bg-gradient-to-r from-amber-500/25 via-rose-600/25 to-amber-500/25 border-2 border-amber-400 p-3 flex flex-wrap items-center justify-between gap-3 animate-deal">
-            <div className="text-xs sm:text-sm">
-              <p className="font-black text-amber-300">
-                {phase === "USER_FINISH_REVIEW"
-                  ? "Arrange Your 13 Cards & Confirm Declaration"
-                  : `${declaringOpp?.shortName} Declared! Arrange Melds & Submit Hand`}
-              </p>
-              <p className="text-[11px] text-slate-200 mt-0.5">
-                {evalResult.canDeclare
-                  ? "All melds valid (0 pts)! Ready to win!"
-                  : `Current Deadwood: ${evalResult.deadwood} pts • Pure Seq: ${evalResult.pureSeqCount}/1 • Seq: ${evalResult.seqCount}/2`}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {phase === "USER_FINISH_REVIEW" && (
-                <button
-                  onClick={handleCancelFinish}
-                  className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 px-3 py-2 text-xs font-bold text-white"
-                >
-                  <XCircle className="h-4 w-4 text-rose-400" />
-                  Cancel Finish
-                </button>
-              )}
-              <button
-                onClick={handleSubmitDeclaration}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs sm:text-sm font-black text-slate-950 shadow-lg"
-              >
-                <Send className="h-4 w-4" />
-                {phase === "USER_FINISH_REVIEW"
-                  ? evalResult.canDeclare
-                    ? "Submit & Win!"
-                    : "Submit Anyway"
-                  : `Submit (${evalResult.deadwood} pts)`}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Meld Status & Live Timer Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/45 border border-white/10 px-3 py-1.5 text-[11px]">
-          <div className="flex flex-wrap items-center gap-3">
-            <span
-              className={`font-black ${
-                evalResult.pureSeqCount >= 1 ? "text-emerald-400" : "text-amber-300"
-              }`}
-            >
-              1st Life (Pure): {evalResult.pureSeqCount >= 1 ? "✓" : "0/1"}
-            </span>
-            <span
-              className={`font-black ${
-                evalResult.seqCount >= 2 ? "text-emerald-400" : "text-slate-300"
-              }`}
-            >
-              2nd Life (Seq): {evalResult.seqCount >= 2 ? "✓" : `${evalResult.seqCount}/2`}
-            </span>
-            <span className="font-black text-rose-300">
-              Score: {evalResult.deadwood} pts
-            </span>
-          </div>
-          <div className="flex items-center gap-3">
-            {wildCard && (
-              <span className="hidden sm:inline text-amber-200 font-semibold">
-                Wild: {wildCard.rank} ({SUIT_SYMBOLS[wildCard.suit]})
-              </span>
-            )}
-            {(turnIndex === 0 || isReviewMode) && (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono font-black ${
-                  turnTimer <= 8
-                    ? "bg-rose-600 text-white animate-pulse"
-                    : "bg-amber-400/20 text-amber-300"
-                }`}
-              >
-                <Clock className="h-3 w-3" /> {turnTimer}s
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Arranged User Hand Groups */}
-        <div className="space-y-2.5">
-          <div className="flex flex-wrap items-end justify-center gap-3 sm:gap-4 min-h-[110px] pt-2">
-            {evalResult.analyzed.map((grp, gIdx) => (
-              <div
-                key={gIdx}
-                className="flex flex-col items-center gap-1 rounded-xl bg-black/20 px-1.5 py-1 border border-white/10"
-              >
-                {/* Group Validation Tag + Quick Add Button */}
-                <div className="flex items-center gap-1">
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[9px] font-black tracking-wide ${
-                      grp.type === "PURE"
-                        ? "bg-emerald-500 text-slate-950"
-                        : grp.type === "SEQ"
-                        ? "bg-sky-400 text-slate-950"
-                        : grp.type === "SET"
-                        ? "bg-violet-400 text-slate-950"
-                        : "bg-black/70 text-rose-300 border border-rose-500/40"
+      <OvalTable
+        feltTheme="green"
+        topSeat={renderOppSeat(oppTop, 2, "center")}
+        leftSeat={renderOppSeat(oppLeft, 1, "left")}
+        rightSeat={renderOppSeat(oppRight, 3, "right")}
+        center={
+          phase === "DEAL_SUMMARY" ? (
+            <div className="w-full max-w-sm rounded-2xl bg-black/85 border border-amber-400/60 p-3 text-center animate-deal">
+              <h2 className="text-xs sm:text-sm font-black text-amber-300">
+                Deal #{dealNumber} Standings ({activeMode.name})
+              </h2>
+              <div className="mt-2 space-y-1 text-[10px] sm:text-xs">
+                {dealSummaryRows.map((row) => (
+                  <div
+                    key={row.id}
+                    className={`flex items-center justify-between rounded-lg px-2 py-1 ${
+                      row.isUser
+                        ? "bg-amber-500/20 text-amber-200 font-bold"
+                        : "bg-white/5 text-slate-200"
                     }`}
                   >
-                    {grp.type === "PURE"
-                      ? "PURE SEQ ✓"
-                      : grp.type === "SEQ"
-                      ? "IMPURE SEQ ✓"
-                      : grp.type === "SET"
-                      ? "SET ✓"
-                      : "INVALID"}
-                  </span>
+                    <span className="truncate">
+                      {row.name} {row.eliminated ? "(OUT)" : row.wonDeal ? "★" : ""}
+                    </span>
+                    <span className="font-mono shrink-0">
+                      +{row.dealPts} (Tot: {row.totalPts})
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <button
+                onClick={() => startDeal(players, dealNumber + 1, activeMode)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-4 py-1.5 text-xs font-black text-white"
+              >
+                Deal #{dealNumber + 1} <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-1.5">
+              {/* Deck Row: Wild Joker + Closed + Open + Finish Slot */}
+              <div className="flex items-center justify-center gap-2.5 sm:gap-5">
+                {wildCard && (
+                  <div className="flex flex-col items-center gap-0.5">
+                    <span className="text-[8px] font-black text-amber-300 flex items-center gap-0.5">
+                      <Sparkles className="h-2.5 w-2.5" /> {wildCard.rank} JKR
+                    </span>
+                    <PlayingCard card={wildCard} isWild size="sm" />
+                  </div>
+                )}
 
-                  {selectedIds.length > 0 && (
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] font-bold text-slate-200">
+                    Deck ({stock.length})
+                  </span>
+                  <div
+                    className={
+                      turnIdx === 0 && phase === "DRAW"
+                        ? "ring-2 ring-amber-400 rounded-md animate-pulse"
+                        : ""
+                    }
+                  >
+                    <PlayingCard
+                      faceDown
+                      size="sm"
+                      onClick={() => handleUserDraw("stock")}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] font-bold text-slate-200">Open</span>
+                  <div
+                    className={
+                      turnIdx === 0 && phase === "DRAW"
+                        ? "ring-2 ring-emerald-400 rounded-md"
+                        : ""
+                    }
+                  >
+                    {topDiscard ? (
+                      <PlayingCard
+                        card={topDiscard}
+                        isWild={isAnyJoker(topDiscard, wildCard?.rank)}
+                        playable={turnIdx === 0 && phase === "DRAW"}
+                        size="sm"
+                        animate="animate-play"
+                        onClick={() => handleUserDraw("discard")}
+                      />
+                    ) : (
+                      <div className="gk-card-sm rounded-md border border-dashed border-white/25" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] font-black text-rose-300">Finish</span>
+                  {finishCard ? (
+                    <PlayingCard
+                      card={finishCard}
+                      isWild={isAnyJoker(finishCard, wildCard?.rank)}
+                      size="sm"
+                      className="ring-2 ring-rose-500"
+                    />
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => handleAddToGroup(gIdx)}
-                      className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 hover:bg-amber-300 px-1.5 py-0.5 text-[9px] font-black text-slate-950"
-                      title="Move selected cards into this group"
+                      onClick={handleStartFinish}
+                      disabled={
+                        turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
+                      }
+                      className="gk-card-sm rounded-md border border-dashed border-amber-400/60 bg-black/35 flex flex-col items-center justify-center text-[8px] font-black text-amber-300 disabled:opacity-40"
                     >
-                      <FolderPlus className="h-2.5 w-2.5" />
-                      Add
+                      FINISH
                     </button>
                   )}
                 </div>
-
-                {/* Cards inside group */}
-                <div className="flex items-center -space-x-4 sm:-space-x-5">
-                  {grp.cards.map((card) => (
-                    <PlayingCard
-                      key={card.id}
-                      card={card}
-                      size="md"
-                      isWild={wildCard && card.rank === wildCard.rank}
-                      selected={selectedIds.includes(card.id)}
-                      playable
-                      onClick={() => toggleSelect(card.id)}
-                    />
-                  ))}
-                </div>
               </div>
-            ))}
+
+              {/* Compact Review / Submit Banner */}
+              {isReviewMode && (
+                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/85 border border-amber-400 px-3 py-1.5 text-[10px] sm:text-xs animate-deal">
+                  <span className="font-bold text-amber-200">
+                    {phase === "USER_FINISH_REVIEW"
+                      ? evalResult.canDeclare
+                        ? "Valid 0 pts! Submit to Win!"
+                        : `Deadwood: ${evalResult.deadwood} pts`
+                      : `${declaringPlayer?.shortName} Declared! Submit (${evalResult.deadwood} pts)`}
+                  </span>
+                  {phase === "USER_FINISH_REVIEW" && (
+                    <button
+                      onClick={handleCancelFinish}
+                      className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 px-2 py-1 text-[10px] font-bold text-rose-300"
+                    >
+                      <XCircle className="h-3 w-3" /> Cancel
+                    </button>
+                  )}
+                  <button
+                    onClick={handleSubmitDeclaration}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-1 text-[10px] sm:text-xs font-black text-slate-950"
+                  >
+                    <Send className="h-3 w-3" /> Submit
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        }
+        bottomDock={
+          <div className="rounded-2xl bg-black/65 border border-white/10 px-2 py-1.5 flex flex-col gap-1">
+            {/* Slim Meld Status + Timer Strip */}
+            <div className="flex items-center justify-between gap-2 text-[10px] px-1">
+              <div className="flex items-center gap-2.5 truncate">
+                <span
+                  className={`font-black ${
+                    evalResult.pureSeqCount >= 1 ? "text-emerald-400" : "text-amber-300"
+                  }`}
+                >
+                  Pure: {evalResult.pureSeqCount >= 1 ? "✓" : "0/1"}
+                </span>
+                <span
+                  className={`font-black ${
+                    evalResult.seqCount >= 2 ? "text-emerald-400" : "text-slate-300"
+                  }`}
+                >
+                  Seq: {evalResult.seqCount}/2
+                </span>
+                <span className="font-black text-rose-300">
+                  Pts: {evalResult.deadwood}
+                </span>
+                {wildCard && (
+                  <span className="hidden sm:inline text-amber-200">
+                    Wild: {wildCard.rank} ({SUIT_SYMBOLS[wildCard.suit]})
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {activeMode.id !== "points" && players[0] && (
+                  <span className="text-sky-300 font-bold">
+                    Total: {players[0].totalPts}
+                  </span>
+                )}
+                {isUserClockActive && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-full px-2 py-[1px] font-mono font-black ${
+                      turnTimer <= 8
+                        ? "bg-rose-600 text-white animate-pulse"
+                        : "bg-amber-400/20 text-amber-300"
+                    }`}
+                  >
+                    <Clock className="h-2.5 w-2.5" /> {turnTimer}s
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Single-Line Horizontal Card Groups (NEVER wraps to 2 rows!) */}
+            <div className="flex flex-nowrap items-end overflow-x-auto no-scrollbar gap-2 px-1 pt-2 pb-0.5">
+              {evalResult.analyzed.map((grp, gIdx) => (
+                <div
+                  key={gIdx}
+                  className={`shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-white/[0.04] px-1 py-0.5 border border-white/10 ${
+                    gIdx === 0 ? "ml-auto" : ""
+                  } ${gIdx === evalResult.analyzed.length - 1 ? "mr-auto" : ""}`}
+                >
+                  <div className="flex items-center gap-1">
+                    <span
+                      className={`rounded-full px-1.5 py-[1px] text-[8px] font-black leading-none ${
+                        grp.type === "PURE"
+                          ? "bg-emerald-500 text-slate-950"
+                          : grp.type === "SEQ"
+                          ? "bg-sky-400 text-slate-950"
+                          : grp.type === "SET"
+                          ? "bg-violet-400 text-slate-950"
+                          : "bg-black/70 text-rose-300"
+                      }`}
+                    >
+                      {grp.type === "PURE"
+                        ? "PURE ✓"
+                        : grp.type === "SEQ"
+                        ? "SEQ ✓"
+                        : grp.type === "SET"
+                        ? "SET ✓"
+                        : "PTS"}
+                    </span>
+                    {selectedIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleAddToGroup(gIdx)}
+                        className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-1 py-[1px] text-[8px] font-black text-slate-950"
+                      >
+                        <FolderPlus className="h-2.5 w-2.5" />+
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center">
+                    {grp.cards.map((card, cIdx) => (
+                      <div
+                        key={card.id}
+                        style={{ marginLeft: cIdx === 0 ? 0 : "var(--c-fan-overlap)" }}
+                      >
+                        <PlayingCard
+                          card={card}
+                          size="md"
+                          isWild={isAnyJoker(card, wildCard?.rank)}
+                          selected={selectedIds.includes(card.id)}
+                          playable
+                          onClick={() => toggleSelect(card.id)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Compact Single-Line Action Toolbar */}
+            <div className="flex items-center justify-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                onClick={() => handleMoveCard(-1)}
+                disabled={selectedIds.length !== 1}
+                className="shrink-0 inline-flex items-center gap-0.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 px-2 py-1 text-[10px] font-bold text-white"
+              >
+                <ArrowLeft className="h-3 w-3" />
+              </button>
+              <button
+                onClick={() => handleMoveCard(1)}
+                disabled={selectedIds.length !== 1}
+                className="shrink-0 inline-flex items-center gap-0.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 px-2 py-1 text-[10px] font-bold text-white"
+              >
+                <ArrowRight className="h-3 w-3" />
+              </button>
+              <button
+                onClick={handleCreateGroup}
+                disabled={selectedIds.length < 1}
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-sky-600 disabled:opacity-30 px-2.5 py-1 text-[10px] font-bold text-white"
+              >
+                <Layers className="h-3 w-3" /> Group ({selectedIds.length})
+              </button>
+              <button
+                onClick={handleAutoSort}
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[10px] font-bold text-white"
+              >
+                <Shuffle className="h-3 w-3" /> Sort
+              </button>
+
+              {!isReviewMode && phase !== "DEAL_SUMMARY" && (
+                <>
+                  <button
+                    onClick={() => handleUserDiscard()}
+                    disabled={
+                      turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
+                    }
+                    className="shrink-0 rounded-lg gk-btn-gold disabled:opacity-30 px-3 py-1 text-[10px] font-black"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    onClick={handleStartFinish}
+                    disabled={
+                      turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
+                    }
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-emerald-500 disabled:opacity-30 px-3 py-1 text-[10px] font-black text-slate-950"
+                  >
+                    <CheckCircle2 className="h-3 w-3" /> Finish
+                  </button>
+                  <button
+                    onClick={handleDrop}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-rose-900/85 hover:bg-rose-700 px-2.5 py-1 text-[10px] font-bold text-rose-100"
+                  >
+                    <Flag className="h-3 w-3" /> Drop
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-
-          {/* Pro Arrange + Action Toolbar */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 pt-1">
-            {/* Arrange Buttons (Always Active!) */}
-            <button
-              onClick={() => handleMoveCard(-1)}
-              disabled={selectedIds.length !== 1}
-              className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 border border-white/15 px-2.5 py-2 text-xs font-bold text-white"
-              title="Move Selected Card Left"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Left</span>
-            </button>
-
-            <button
-              onClick={() => handleMoveCard(1)}
-              disabled={selectedIds.length !== 1}
-              className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 border border-white/15 px-2.5 py-2 text-xs font-bold text-white"
-              title="Move Selected Card Right"
-            >
-              <span className="hidden sm:inline">Right</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              onClick={handleCreateGroup}
-              disabled={selectedIds.length < 1}
-              className="inline-flex items-center gap-1 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-35 px-3 py-2 text-xs font-bold text-white"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              New Group ({selectedIds.length})
-            </button>
-
-            <button
-              onClick={handleAutoSort}
-              className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-3 py-2 text-xs font-bold text-white"
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-              Sort
-            </button>
-
-            {/* Play Actions */}
-            {!isReviewMode && (
-              <>
-                <button
-                  onClick={() => handleUserDiscard()}
-                  disabled={
-                    turnIndex !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
-                  }
-                  className="rounded-xl gk-btn-gold disabled:opacity-35 px-4 py-2 text-xs font-black"
-                >
-                  Discard
-                </button>
-
-                <button
-                  onClick={handleStartFinish}
-                  disabled={
-                    turnIndex !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
-                  }
-                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 px-4 py-2 text-xs font-black text-slate-950"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  Finish & Declare
-                </button>
-
-                <button
-                  onClick={handleDrop}
-                  className="inline-flex items-center gap-1 rounded-xl bg-rose-900/80 hover:bg-rose-700 border border-rose-500/40 px-3 py-2 text-xs font-bold text-rose-100"
-                >
-                  <Flag className="h-3.5 w-3.5" />
-                  Drop ({turnCount === 0 ? "20" : "40"})
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+        }
+      />
     </GameShell>
   );
 }
