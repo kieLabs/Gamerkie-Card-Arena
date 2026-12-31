@@ -8,44 +8,50 @@
   --gk-gold: #f59e0b;
 
   /* Mobile Portrait Card Sizes */
-  --c-xs-w: 30px;
-  --c-xs-h: 44px;
-  --c-sm-w: 38px;
-  --c-sm-h: 54px;
-  --c-md-w: 44px;
-  --c-md-h: 64px;
-  --c-lg-w: 54px;
-  --c-lg-h: 76px;
-  --c-fan-overlap: -18px;
+  --c-xs-w: 32px;
+  --c-xs-h: 46px;
+  --c-sm-w: 44px;
+  --c-sm-h: 62px;
+  --c-md-w: 48px;
+  --c-md-h: 68px;
+  --c-lg-w: 58px;
+  --c-lg-h: 82px;
+  --c-fan-overlap: -21px;
 }
 
 /* Desktop / Large Tablet */
-@media (min-width: 768px) and (min-height: 600px) {
+@media (min-width: 768px) and (min-height: 560px) {
   :root {
-    --c-xs-w: 38px;
-    --c-xs-h: 54px;
-    --c-sm-w: 48px;
-    --c-sm-h: 68px;
-    --c-md-w: 58px;
-    --c-md-h: 82px;
-    --c-lg-w: 68px;
-    --c-lg-h: 96px;
-    --c-fan-overlap: -16px;
+    --c-xs-w: 42px;
+    --c-xs-h: 60px;
+    --c-sm-w: 56px;
+    --c-sm-h: 78px;
+    --c-md-w: 66px;
+    --c-md-h: 92px;
+    --c-lg-w: 76px;
+    --c-lg-h: 106px;
+    --c-fan-overlap: -14px;
   }
 }
 
-/* Mobile Landscape Auto-Compact (Fits 360px-440px height with ZERO scroll!) */
-@media (max-height: 520px) {
+/* Mobile Landscape: Big Crisp Hand Cards (Fills Green Box!) + Larger Center Cards */
+@media (max-height: 559px) and (min-width: 500px) {
   :root {
-    --c-xs-w: 24px;
-    --c-xs-h: 35px;
-    --c-sm-w: 31px;
-    --c-sm-h: 44px;
-    --c-md-w: 37px;
-    --c-md-h: 52px;
-    --c-lg-w: 44px;
-    --c-lg-h: 62px;
-    --c-fan-overlap: -14px;
+    --c-xs-w: clamp(32px, 4.2vw, 40px);
+    --c-xs-h: clamp(44px, 11.5dvh, 56px);
+    --c-sm-w: clamp(44px, 5.8vw, 56px);
+    --c-sm-h: clamp(58px, 15.5dvh, 74px);
+    --c-md-w: clamp(52px, 7vw, 66px);
+    --c-md-h: clamp(70px, 19dvh, 88px);
+    --c-lg-w: clamp(58px, 7.8vw, 72px);
+    --c-lg-h: clamp(78px, 21dvh, 96px);
+    --c-fan-overlap: clamp(-12px, -1vw, -6px);
+  }
+
+  /* Keep 4-card center trick diamond compact vertically even with bigger center cards */
+  .gk-arena-stage .grid-cols-3.grid-rows-3 {
+    grid-template-rows: auto 34px auto !important;
+    gap: 0 8px !important;
   }
 }
 
@@ -66,25 +72,25 @@ body {
 .gk-card-xs {
   width: var(--c-xs-w);
   height: var(--c-xs-h);
-  font-size: 9px;
+  font-size: 10px;
 }
 .gk-card-sm {
   width: var(--c-sm-w);
   height: var(--c-sm-h);
-  font-size: 10px;
+  font-size: 12px;
 }
 .gk-card-md {
   width: var(--c-md-w);
   height: var(--c-md-h);
-  font-size: 11px;
+  font-size: 14px;
 }
 .gk-card-lg {
   width: var(--c-lg-w);
   height: var(--c-lg-h);
-  font-size: 13px;
+  font-size: 16px;
 }
 
-/* Single-Line Fanned Hand Row (Never wraps to 2 lines!) */
+/* Single-Line Fanned Hand Row (Wide, Centered, Zero Wrapping!) */
 .gk-hand-row {
   display: flex;
   flex-wrap: nowrap;
@@ -92,7 +98,7 @@ body {
   justify-content: flex-start;
   overflow-x: auto;
   overflow-y: visible;
-  padding: 12px 8px 2px 8px;
+  padding: 10px 8px 2px 8px;
   width: 100%;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
@@ -110,7 +116,7 @@ body {
   margin-left: var(--c-fan-overlap);
 }
 
-/* Pro Esports Oval Felt Table (Green & Royal Blue variants) */
+/* Pro Esports Oval Felt Table (Green, Blue & Royal Purple variants) */
 .gk-oval-rim {
   background: linear-gradient(145deg, #4b2514 0%, #241008 55%, #3d1d10 100%);
   box-shadow: 0 10px 35px rgba(0, 0, 0, 0.8), inset 0 1px 2px rgba(251, 191, 36, 0.35);
@@ -131,7 +137,7 @@ body {
   box-shadow: inset 0 0 45px rgba(0, 0, 0, 0.75), inset 0 0 0 2px rgba(251, 191, 36, 0.28);
 }
 
-/* Legacy Felt Classes (backwards compatible) */
+/* Legacy Felt Classes */
 .gk-felt-table {
   background: radial-gradient(ellipse at center, #146c43 0%, #0d4a2f 55%, #052014 100%);
   box-shadow: inset 0 0 45px rgba(0, 0, 0, 0.75);
