@@ -6,13 +6,52 @@ import {
   Lightbulb,
   RefreshCw,
   RotateCcw,
-  Sparkles,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
+import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import { createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
+
+const KLONDIKE_MODES = [
+  {
+    id: "draw1",
+    name: "Draw 1 Classic",
+    tag: "Solo • Relaxed",
+    desc: "Flip 1 card at a time with unlimited stock recycles & Smart Hints.",
+    entryCoins: 100,
+    prizeCoins: 260,
+    opponents: 0,
+    drawCount: 1,
+    maxRecycles: 99,
+    vegas: false,
+  },
+  {
+    id: "draw3",
+    name: "Draw 3 Pro",
+    tag: "Solo • Skill",
+    desc: "Classic 3-card turn challenge with higher coin reward on completion.",
+    entryCoins: 150,
+    prizeCoins: 420,
+    opponents: 0,
+    drawCount: 3,
+    maxRecycles: 99,
+    vegas: false,
+  },
+  {
+    id: "vegas",
+    name: "Vegas Rules",
+    tag: "-$52 Buy-in",
+    desc: "Authentic Vegas scoring (+$5 per foundation card, max 3 stock passes).",
+    entryCoins: 200,
+    prizeCoins: 580,
+    opponents: 0,
+    drawCount: 3,
+    maxRecycles: 2,
+    vegas: true,
+  },
+];
 
 const SOL_VAL = {
   A: 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8,
@@ -54,19 +93,27 @@ function canFoundationDrop(card, fPile) {
   return card.suit === top.suit && SOL_VAL[card.rank] === SOL_VAL[top.rank] + 1;
 }
 
-function findKlondikeHint(board) {
+function findKlondikeHint(board, recyclesLeft) {
   if (!board) return null;
   const topWaste = board.waste[board.waste.length - 1];
 
   if (topWaste && board.foundations.some((f) => canFoundationDrop(topWaste, f))) {
-    return { type: "waste", cardId: topWaste.id, text: `Hint: Send ${topWaste.rank} from Waste to Foundation!` };
+    return {
+      type: "waste",
+      cardId: topWaste.id,
+      text: `Hint: Send ${topWaste.rank} from Waste to Foundation!`,
+    };
   }
   for (let c = 0; c < 7; c++) {
     const col = board.tableau[c];
     if (!col.length) continue;
     const top = col[col.length - 1];
     if (board.foundations.some((f) => canFoundationDrop(top, f))) {
-      return { type: "tableau", cardId: top.id, text: `Hint: Send ${top.rank} (Col ${c + 1}) to Foundation!` };
+      return {
+        type: "tableau",
+        cardId: top.id,
+        text: `Hint: Send ${top.rank} (Col ${c + 1}) to Foundation!`,
+      };
     }
   }
   for (let c = 0; c < 7; c++) {
@@ -76,69 +123,100 @@ function findKlondikeHint(board) {
     const lead = col[firstUp];
     for (let dest = 0; dest < 7; dest++) {
       if (dest === c) continue;
-      if (firstUp === 0 && SOL_VAL[lead.rank] === 13 && board.tableau[dest].length === 0) continue;
+      if (
+        firstUp === 0 &&
+        SOL_VAL[lead.rank] === 13 &&
+        board.tableau[dest].length === 0
+      ) {
+        continue;
+      }
       if (canTableauDrop(lead, board.tableau[dest])) {
-        return { type: "tableau", cardId: lead.id, text: `Hint: Move ${lead.rank} (Col ${c + 1}) → Col ${dest + 1}` };
+        return {
+          type: "tableau",
+          cardId: lead.id,
+          text: `Hint: Move ${lead.rank} (Col ${c + 1}) → Col ${dest + 1}`,
+        };
       }
     }
   }
   if (topWaste) {
     for (let dest = 0; dest < 7; dest++) {
       if (canTableauDrop(topWaste, board.tableau[dest])) {
-        return { type: "waste", cardId: topWaste.id, text: `Hint: Place ${topWaste.rank} onto Col ${dest + 1}` };
+        return {
+          type: "waste",
+          cardId: topWaste.id,
+          text: `Hint: Place ${topWaste.rank} onto Col ${dest + 1}`,
+        };
       }
     }
   }
-  if (board.stock.length > 0 || board.waste.length > 0) {
-    return { type: "stock", cardId: null, text: "Hint: Draw a new card from the Stock pile!" };
+  if (board.stock.length > 0 || (board.waste.length > 0 && recyclesLeft > 0)) {
+    return { type: "stock", cardId: null, text: "Hint: Draw from the Stock pile!" };
   }
-  return { type: "none", cardId: null, text: "No direct moves found — try Undo or New Deal." };
+  return { type: "none", cardId: null, text: "No direct moves — try Undo or New Deal." };
+}
+
+function getColumnOverlap(colLength, isFaceUp) {
+  if (colLength >= 11) return isFaceUp ? -40 : -46;
+  if (colLength >= 8) return isFaceUp ? -36 : -42;
+  return isFaceUp ? -32 : -38;
 }
 
 export default function KlondikeSolitaireGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [drawCount, setDrawCount] = useState(1);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(KLONDIKE_MODES[0]);
   const [board, setBoard] = useState(null);
   const [history, setHistory] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [lastMovedInfo, setLastMovedInfo] = useState(null);
   const [hintInfo, setHintInfo] = useState(null);
+  const [autoCompleting, setAutoCompleting] = useState(false);
+
+  const [recyclesUsed, setRecyclesUsed] = useState(0);
   const [moves, setMoves] = useState(0);
   const [score, setScore] = useState(0);
   const [elapsed, setElapsed] = useState(0);
-  const [statusText, setStatusText] = useState(
-    "Tap a card twice for Auto-Move, or use Hint anytime!"
-  );
+  const [statusText, setStatusText] = useState("Choose a Klondike mode...");
   const [result, setResult] = useState(null);
 
-  const startFreshDeal = useCallback(
-    (newDraw = drawCount) => {
-      deductCoins(game.entryCoins);
-      setDrawCount(newDraw);
+  const startDealForMode = useCallback(
+    (modeObj, chargeEntry = true) => {
+      if (chargeEntry) deductCoins(modeObj.entryCoins);
+      setActiveMode(modeObj);
       setBoard(createKlondikeBoard());
       setHistory([]);
       setSelected(null);
+      setLastMovedInfo(null);
       setHintInfo(null);
+      setAutoCompleting(false);
+      setRecyclesUsed(0);
       setMoves(0);
-      setScore(0);
+      setScore(modeObj.vegas ? -52 : 0);
       setElapsed(0);
       setResult(null);
-      setStatusText(`Draw ${newDraw} Mode: Build all 4 suit foundations from Ace to King!`);
+      setSetupOpen(false);
+      setStatusText(
+        `${modeObj.name}: Double-tap any card for Auto-Move, or tap Hint!`
+      );
       soundFX.cardDeal();
     },
-    [deductCoins, game.entryCoins, drawCount]
+    [deductCoins]
+  );
+
+  const handleStartMatch = useCallback(
+    ({ mode }) => {
+      startDealForMode(mode, true);
+    },
+    [startDealForMode]
   );
 
   useEffect(() => {
-    startFreshDeal(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (!board || result) return;
+    if (setupOpen || !board || result) return;
     const t = setInterval(() => setElapsed((s) => s + 1), 1000);
     return () => clearInterval(t);
-  }, [board, result]);
+  }, [setupOpen, board, result]);
 
   const foundationTotal = useMemo(() => {
     if (!board) return 0;
@@ -146,76 +224,143 @@ export default function KlondikeSolitaireGame({ game }) {
   }, [board]);
 
   const canAutoComplete = useMemo(() => {
-    if (!board || result) return false;
+    if (!board || result || autoCompleting || foundationTotal >= 52) return false;
     const allFaceUp = board.tableau.every((col) => col.every((c) => c.faceUp));
-    return (
-      allFaceUp &&
-      board.stock.length === 0 &&
-      board.waste.length === 0 &&
-      foundationTotal < 52
-    );
-  }, [board, result, foundationTotal]);
+    return allFaceUp && board.stock.length === 0 && board.waste.length === 0;
+  }, [board, result, autoCompleting, foundationTotal]);
 
+  // Step-by-Step Animated Auto-Complete!
+  useEffect(() => {
+    if (!autoCompleting || !board || result) return;
+    const timer = setTimeout(() => {
+      const nextTableau = board.tableau.map((c) => [...c]);
+      const nextFoundations = board.foundations.map((f) => [...f]);
+      let moved = false;
+
+      for (let c = 0; c < 7 && !moved; c++) {
+        const col = nextTableau[c];
+        if (!col.length) continue;
+        const top = col[col.length - 1];
+        for (let f = 0; f < 4; f++) {
+          if (canFoundationDrop(top, nextFoundations[f])) {
+            nextTableau[c].pop();
+            nextFoundations[f].push(top);
+            moved = true;
+            break;
+          }
+        }
+      }
+
+      if (moved) {
+        soundFX.cardSnap();
+        setBoard((prev) => ({
+          ...prev,
+          tableau: nextTableau,
+          foundations: nextFoundations,
+        }));
+        setScore((s) => s + (activeMode.vegas ? 5 : 100));
+        setMoves((m) => m + 1);
+      } else {
+        setAutoCompleting(false);
+      }
+    }, 70);
+
+    return () => clearTimeout(timer);
+  }, [autoCompleting, board, result, activeMode.vegas]);
+
+  // Win Check
   useEffect(() => {
     if (board && !result && foundationTotal === 52) {
+      setAutoCompleting(false);
       soundFX.winFanfare();
-      recordMatch({ won: true, coinDelta: game.prizeCoins });
+      recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
       setResult({
         won: true,
         title: "Klondike Mastered!",
         subtitle: `Cleared all 52 cards in ${moves} moves (${elapsed}s)!`,
-        coinDelta: game.prizeCoins,
-        scoreboard: [{ name: playerName, score: `${score + 500} pts`, isUser: true }],
+        coinDelta: activeMode.prizeCoins,
+        scoreboard: [
+          {
+            name: playerName,
+            score: activeMode.vegas ? `$${score}` : `${score + 500} pts`,
+            isUser: true,
+          },
+        ],
       });
     }
-  }, [board, result, foundationTotal, moves, elapsed, score, game.prizeCoins, playerName, recordMatch]);
+  }, [
+    board,
+    result,
+    foundationTotal,
+    moves,
+    elapsed,
+    score,
+    activeMode,
+    playerName,
+    recordMatch,
+  ]);
 
-  const pushState = (nextBoard, pts = 0) => {
-    setHistory((prev) => [...prev.slice(-30), { board, moves, score }]);
+  const pushState = (nextBoard, pts = 0, moveTag = null) => {
+    setHistory((prev) => [
+      ...prev.slice(-30),
+      { board, moves, score, recyclesUsed },
+    ]);
     setBoard(nextBoard);
     setMoves((m) => m + 1);
-    setScore((s) => Math.max(0, s + pts));
+    setScore((s) => (activeMode.vegas ? s + pts : Math.max(0, s + pts)));
     setSelected(null);
     setHintInfo(null);
+    setLastMovedInfo(moveTag);
   };
 
   const handleUndo = () => {
-    if (history.length === 0 || result) return;
+    if (history.length === 0 || result || autoCompleting) return;
     const prev = history[history.length - 1];
     setBoard(prev.board);
     setMoves(prev.moves);
     setScore(prev.score);
+    setRecyclesUsed(prev.recyclesUsed);
     setHistory((h) => h.slice(0, -1));
     setSelected(null);
     setHintInfo(null);
+    setLastMovedInfo(null);
     soundFX.cardSnap();
   };
 
   const handleHint = () => {
-    if (!board || result) return;
+    if (!board || result || autoCompleting) return;
     soundFX.chipClick();
-    const h = findKlondikeHint(board);
+    const h = findKlondikeHint(board, activeMode.maxRecycles - recyclesUsed);
     setHintInfo(h);
     if (h?.text) setStatusText(h.text);
   };
 
   const handleStockTap = () => {
-    if (!board || result) return;
+    if (!board || result || autoCompleting) return;
     setSelected(null);
     if (board.stock.length > 0) {
       const nextStock = [...board.stock];
       const drawn = [];
-      for (let i = 0; i < drawCount && nextStock.length > 0; i++) {
+      for (let i = 0; i < activeMode.drawCount && nextStock.length > 0; i++) {
         drawn.push({ ...nextStock.pop(), faceUp: true });
       }
       soundFX.cardSnap();
       pushState({ ...board, stock: nextStock, waste: [...board.waste, ...drawn] }, 0);
     } else if (board.waste.length > 0) {
+      if (recyclesUsed >= activeMode.maxRecycles) {
+        soundFX.loseTone();
+        setStatusText("Vegas Pass Limit reached! Finish moves or start a New Deal.");
+        return;
+      }
       const recycled = [...board.waste]
         .reverse()
         .map((c) => ({ ...c, faceUp: false }));
       soundFX.cardDeal();
-      pushState({ ...board, stock: recycled, waste: [] }, -15);
+      setRecyclesUsed((r) => r + 1);
+      pushState(
+        { ...board, stock: recycled, waste: [] },
+        activeMode.vegas ? 0 : -15
+      );
     }
   };
 
@@ -241,12 +386,14 @@ export default function KlondikeSolitaireGame({ game }) {
       if (cards.length !== 1) return false;
       if (!canFoundationDrop(cards[0], nextFoundations[destIdx])) return false;
       nextFoundations[destIdx].push(cards[0]);
-      pts = 100;
+      pts = activeMode.vegas ? 5 : 100;
     } else if (destType === "tableau") {
       if (sel.source === "tableau" && sel.col === destIdx) return false;
       if (!canTableauDrop(cards[0], nextTableau[destIdx])) return false;
       nextTableau[destIdx].push(...cards);
-      pts = sel.source === "waste" ? 25 : 10;
+      pts = activeMode.vegas ? 0 : sel.source === "waste" ? 25 : 10;
+    } else {
+      return false;
     }
 
     if (sel.source === "waste") {
@@ -256,7 +403,7 @@ export default function KlondikeSolitaireGame({ game }) {
       const rem = nextTableau[sel.col];
       if (rem.length > 0 && !rem[rem.length - 1].faceUp) {
         rem[rem.length - 1] = { ...rem[rem.length - 1], faceUp: true };
-        pts += 25;
+        if (!activeMode.vegas) pts += 25;
       }
     }
 
@@ -268,102 +415,115 @@ export default function KlondikeSolitaireGame({ game }) {
         waste: nextWaste,
         foundations: nextFoundations,
       },
-      pts
+      pts,
+      {
+        cardId: cards[0].id,
+        fromCol: sel.source === "tableau" ? sel.col : -1,
+        toCol: destType === "tableau" ? destIdx : -1,
+      }
     );
     return true;
   };
 
+  // Ping-Pong Free Quick Auto-Move
   const quickAutoMove = (sel) => {
     for (let f = 0; f < 4; f++) {
       if (tryMove(sel, "foundation", f)) return true;
     }
+
+    const movingCard =
+      sel.source === "waste"
+        ? board.waste[board.waste.length - 1]
+        : board.tableau[sel.col]?.[sel.index];
+    if (!movingCard) return false;
+
+    const isBaseKing =
+      sel.source === "tableau" && sel.index === 0 && SOL_VAL[movingCard.rank] === 13;
+
     for (let c = 0; c < 7; c++) {
-      if (board.tableau[c].length > 0 && tryMove(sel, "tableau", c)) return true;
+      if (board.tableau[c].length === 0) continue;
+      if (
+        lastMovedInfo &&
+        lastMovedInfo.cardId === movingCard.id &&
+        lastMovedInfo.fromCol === c
+      ) {
+        continue;
+      }
+      if (tryMove(sel, "tableau", c)) return true;
     }
-    for (let c = 0; c < 7; c++) {
-      if (board.tableau[c].length === 0 && tryMove(sel, "tableau", c)) return true;
+
+    if (!isBaseKing) {
+      for (let c = 0; c < 7; c++) {
+        if (board.tableau[c].length === 0 && tryMove(sel, "tableau", c)) return true;
+      }
     }
     return false;
-  };
-
-  const handleAutoComplete = () => {
-    if (!board || !canAutoComplete) return;
-    const allCards = [...board.foundations.flat(), ...board.tableau.flat()];
-    const suits = ["spades", "hearts", "clubs", "diamonds"];
-    const completedFoundations = suits.map((s) =>
-      allCards
-        .filter((c) => c.suit === s)
-        .sort((a, b) => SOL_VAL[a.rank] - SOL_VAL[b.rank])
-    );
-    soundFX.winFanfare();
-    setBoard({
-      tableau: [[], [], [], [], [], [], []],
-      stock: [],
-      waste: [],
-      foundations: completedFoundations,
-    });
-    setScore((s) => s + (52 - foundationTotal) * 100);
   };
 
   const mins = Math.floor(elapsed / 60);
   const secs = String(elapsed % 60).padStart(2, "0");
   const visibleWaste = board ? board.waste.slice(-3) : [];
+  const recyclesLeft = Math.max(0, activeMode.maxRecycles - recyclesUsed);
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`Moves: ${moves} • ${mins}:${secs}`}
+      roundLabel={`${activeMode.name} • ${mins}:${secs}`}
       result={result}
-      onPlayAgain={() => startFreshDeal(drawCount)}
-      headerExtra={
-        <div className="hidden lg:flex items-center gap-1 rounded-xl bg-white/5 p-1 border border-white/10">
-          {[1, 3].map((mode) => (
-            <button
-              key={mode}
-              onClick={() => startFreshDeal(mode)}
-              className={`rounded-lg px-2 py-1 text-[10px] font-bold ${
-                drawCount === mode
-                  ? "bg-emerald-500 text-slate-950"
-                  : "text-slate-300 hover:text-white"
-              }`}
-            >
-              Draw {mode}
-            </button>
-          ))}
-        </div>
-      }
+      onPlayAgain={() => setSetupOpen(true)}
     >
+      {setupOpen && (
+        <GameSetupModal
+          game={game}
+          modes={KLONDIKE_MODES}
+          onStartMatch={handleStartMatch}
+        />
+      )}
+
       {board && (
-        <div className="flex-1 flex flex-col rounded-3xl gk-felt-table p-2 sm:p-4 gap-2.5">
-          {/* Top Stats Strip */}
-          <div className="flex items-center justify-between rounded-2xl bg-black/45 border border-white/10 px-3.5 py-1.5 text-xs">
-            <span className="font-bold text-amber-300">Score: {score}</span>
+        <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-table p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
+          {/* Compact Top Stats */}
+          <div className="shrink-0 flex items-center justify-between rounded-xl bg-black/45 border border-white/10 px-2.5 py-1 text-[10px] sm:text-xs">
+            <span className="font-black text-amber-300">
+              {activeMode.vegas ? `Vegas: $${score}` : `Score: ${score}`}
+            </span>
             <span className="font-bold text-emerald-300">
               Foundations: {foundationTotal}/52
             </span>
             <span className="font-mono text-slate-200">
-              {mins}:{secs}
+              M:{moves} • {mins}:{secs}
             </span>
           </div>
 
-          {/* Stock, Waste & Foundations */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-black/25 rounded-2xl p-2 border border-white/10">
-            <div className="flex items-center gap-3">
-              <div className={hintInfo?.type === "stock" ? "ring-2 ring-emerald-400 rounded-lg animate-pulse" : ""}>
+          {/* Stock, Waste & 4 Foundations */}
+          <div className="shrink-0 flex items-center justify-between gap-2 rounded-xl bg-black/25 border border-white/10 px-2 py-1">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={
+                  hintInfo?.type === "stock"
+                    ? "ring-2 ring-emerald-400 rounded-md animate-pulse"
+                    : ""
+                }
+              >
                 {board.stock.length > 0 ? (
                   <PlayingCard faceDown size="sm" onClick={handleStockTap} />
                 ) : (
                   <button
                     onClick={handleStockTap}
-                    className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-amber-400/50 bg-black/30 flex items-center justify-center text-amber-300"
+                    disabled={recyclesLeft <= 0}
+                    className="gk-card-sm rounded-[6px] border border-dashed border-amber-400/55 bg-black/35 disabled:opacity-30 flex flex-col items-center justify-center text-amber-300"
+                    title="Recycle Stock"
                   >
-                    <RefreshCw className="h-5 w-5" />
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    {activeMode.vegas && (
+                      <span className="text-[7px] font-black">{recyclesLeft}</span>
+                    )}
                   </button>
                 )}
               </div>
 
-              <div className="flex items-center -space-x-8">
+              <div className="flex items-center -space-x-6 sm:-space-x-7">
                 {visibleWaste.length > 0 ? (
                   visibleWaste.map((c, idx) => {
                     const isTop = idx === visibleWaste.length - 1;
@@ -373,14 +533,10 @@ export default function KlondikeSolitaireGame({ game }) {
                         card={c}
                         size="sm"
                         selected={isTop && selected?.source === "waste"}
+                        highlight={isTop && hintInfo?.cardId === c.id}
                         playable={isTop}
-                        className={
-                          isTop && hintInfo?.cardId === c.id
-                            ? "ring-2 ring-emerald-400 animate-pulse"
-                            : ""
-                        }
                         onClick={
-                          isTop
+                          isTop && !autoCompleting
                             ? () => {
                                 if (selected?.source === "waste") {
                                   if (!quickAutoMove(selected)) setSelected(null);
@@ -395,12 +551,12 @@ export default function KlondikeSolitaireGame({ game }) {
                     );
                   })
                 ) : (
-                  <div className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-white/15" />
+                  <div className="gk-card-sm rounded-[6px] border border-dashed border-white/20" />
                 )}
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1 sm:gap-1.5">
               {board.foundations.map((fPile, fIdx) => {
                 const top = fPile[fPile.length - 1];
                 const symbols = ["♠", "♥", "♣", "♦"];
@@ -415,7 +571,7 @@ export default function KlondikeSolitaireGame({ game }) {
                   <button
                     key={fIdx}
                     onClick={() => selected && tryMove(selected, "foundation", fIdx)}
-                    className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-emerald-400/40 bg-black/25 flex items-center justify-center text-lg text-white/30 hover:border-amber-400"
+                    className="gk-card-sm rounded-[6px] border border-dashed border-emerald-400/45 bg-black/25 flex items-center justify-center text-sm text-white/30 hover:border-amber-400"
                   >
                     {symbols[fIdx]}
                   </button>
@@ -424,18 +580,21 @@ export default function KlondikeSolitaireGame({ game }) {
             </div>
           </div>
 
-          {/* 7-Column Compact Tableau */}
-          <div className="grid grid-cols-7 gap-1 sm:gap-2 flex-1 min-h-[245px] pt-1">
+          {/* 7-Column Dynamically Compressed Tableau */}
+          <div className="flex-1 min-h-0 grid grid-cols-7 gap-1 sm:gap-1.5 overflow-hidden pt-0.5">
             {board.tableau.map((col, colIdx) => (
               <div
                 key={colIdx}
                 onClick={() =>
-                  col.length === 0 && selected && tryMove(selected, "tableau", colIdx)
+                  !autoCompleting &&
+                  col.length === 0 &&
+                  selected &&
+                  tryMove(selected, "tableau", colIdx)
                 }
-                className="flex flex-col items-center min-h-[175px]"
+                className="flex flex-col items-center min-h-0 overflow-hidden"
               >
                 {col.length === 0 ? (
-                  <div className="w-12 h-[68px] sm:w-14 sm:h-20 rounded-lg border-2 border-dashed border-white/20 bg-black/15 flex items-center justify-center text-[10px] font-bold text-white/30 cursor-pointer hover:border-amber-400">
+                  <div className="gk-card-sm rounded-[6px] border border-dashed border-white/20 bg-black/15 flex items-center justify-center text-[9px] font-bold text-white/30 cursor-pointer hover:border-amber-400">
                     K
                   </div>
                 ) : (
@@ -445,10 +604,12 @@ export default function KlondikeSolitaireGame({ game }) {
                         selected?.source === "tableau" &&
                         selected.col === colIdx &&
                         cardIdx >= selected.index;
+                      const overlap =
+                        cardIdx === 0 ? 0 : getColumnOverlap(col.length, card.faceUp);
                       return (
                         <div
                           key={card.id}
-                          style={{ marginTop: cardIdx === 0 ? 0 : card.faceUp ? -46 : -54 }}
+                          style={{ marginTop: overlap }}
                           className="relative"
                         >
                           <PlayingCard
@@ -456,14 +617,10 @@ export default function KlondikeSolitaireGame({ game }) {
                             faceDown={!card.faceUp}
                             size="sm"
                             selected={isSel}
+                            highlight={hintInfo?.cardId === card.id}
                             playable={card.faceUp}
-                            className={
-                              hintInfo?.cardId === card.id
-                                ? "ring-2 ring-emerald-400 animate-pulse"
-                                : ""
-                            }
                             onClick={
-                              card.faceUp
+                              card.faceUp && !autoCompleting
                                 ? (e) => {
                                     e.stopPropagation();
                                     if (
@@ -497,39 +654,41 @@ export default function KlondikeSolitaireGame({ game }) {
           </div>
 
           {/* Bottom Action Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-            <div className="flex items-center gap-2">
+          <div className="shrink-0 flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={handleUndo}
-                disabled={history.length === 0}
-                className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 px-3 py-2 text-xs font-bold text-white"
+                disabled={history.length === 0 || autoCompleting}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 px-2.5 py-1 text-[10px] font-bold text-white"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Undo
+                <RotateCcw className="h-3 w-3" /> Undo
               </button>
               <button
                 onClick={handleHint}
-                className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-black text-white"
+                disabled={autoCompleting}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-30 px-2.5 py-1 text-[10px] font-black text-white"
               >
-                <Lightbulb className="h-3.5 w-3.5" /> Hint
+                <Lightbulb className="h-3 w-3" /> Hint
               </button>
               <button
-                onClick={() => startFreshDeal(drawCount)}
-                className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 px-3 py-2 text-xs font-bold text-white"
+                onClick={() => startDealForMode(activeMode, false)}
+                disabled={autoCompleting}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[10px] font-bold text-white"
               >
-                <RefreshCw className="h-3.5 w-3.5" /> New Deal
+                <RefreshCw className="h-3 w-3" /> Redraw
               </button>
             </div>
 
             {canAutoComplete ? (
               <button
-                onClick={handleAutoComplete}
-                className="inline-flex items-center gap-1.5 rounded-xl gk-btn-gold px-4 py-2 text-xs font-black animate-pulse"
+                onClick={() => setAutoCompleting(true)}
+                className="inline-flex items-center gap-1 rounded-lg gk-btn-gold px-3 py-1 text-[10px] font-black animate-pulse"
               >
-                <FastForward className="h-4 w-4" /> Auto-Complete!
+                <FastForward className="h-3.5 w-3.5" /> Auto-Complete!
               </button>
             ) : (
-              <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-emerald-200/80">
-                <Sparkles className="h-3.5 w-3.5" /> Double-tap any card for instant Auto-Move
+              <span className="text-[9px] text-emerald-200/80 hidden sm:inline">
+                Double-tap any card for instant Auto-Move
               </span>
             )}
           </div>
