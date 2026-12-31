@@ -1,64 +1,147 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRight, Clock, Coins, Crown, Sparkles } from "lucide-react";
+import { ArrowRight, Clock, Coins, Sparkles } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
+import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
-import { createDeck, shuffleDeck, evaluateThreeCardHand } from "@/lib/cardEngine";
+import {
+  createDeck,
+  shuffleDeck,
+  evaluateThreeCardHand,
+} from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
-const TOTAL_ROUNDS = 3;
-const RAPID_SECONDS = 15;
+const FLUSH_MODES = [
+  {
+    id: "classic3",
+    name: "3-Round Classic",
+    tag: "3R • Ante 50",
+    desc: "Turn-by-turn 3-Card Flush clash with instant Flush/Trail bonuses.",
+    entryCoins: 200,
+    prizeCoins: 720,
+    opponents: 3,
+    rounds: 3,
+    ante: 50,
+    raiseStep: 100,
+    maxBet: 400,
+    startChips: 1200,
+  },
+  {
+    id: "highroller5",
+    name: "High Roller 5R",
+    tag: "5R • Big Pots",
+    desc: "5-round endurance table! Eliminate rivals to sweep the grand prize.",
+    entryCoins: 400,
+    prizeCoins: 1450,
+    opponents: 3,
+    rounds: 5,
+    ante: 100,
+    raiseStep: 150,
+    maxBet: 600,
+    startChips: 2200,
+  },
+  {
+    id: "blitz1",
+    name: "Flush Blitz 1R",
+    tag: "1R • Instant",
+    desc: "Single-hand high-stakes showdown! Bet bold on Color, Seq, or Trail.",
+    entryCoins: 150,
+    prizeCoins: 540,
+    opponents: 3,
+    rounds: 1,
+    ante: 50,
+    raiseStep: 100,
+    maxBet: 400,
+    startChips: 800,
+  },
+];
+
+const TURN_SECONDS = 15;
 
 function getSideBonus(rank) {
   if (rank === 6) return 400; // Trail
   if (rank === 5) return 250; // Pure Sequence
   if (rank === 4) return 150; // Sequence
-  if (rank === 3) return 100; // Flush / Color
+  if (rank === 3) return 100; // Color / Flush
   return 0;
 }
 
 export default function ThreeCardFlushGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(FLUSH_MODES[0]);
   const [seats, setSeats] = useState([]);
   const [round, setRound] = useState(1);
-  const [phase, setPhase] = useState("BET"); // BET | REVEAL
-  const [turnTimer, setTurnTimer] = useState(RAPID_SECONDS);
-  const [roundWinnerId, setRoundWinnerId] = useState(null);
+  // phase: BETTING | REVEAL
+  const [phase, setPhase] = useState("BETTING");
+  const [pot, setPot] = useState(0);
+  const [currentBet, setCurrentBet] = useState(0);
+  const [turnIndex, setTurnIndex] = useState(0);
+  const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
+  const [winnerIds, setWinnerIds] = useState(new Set());
   const [roundNote, setRoundNote] = useState("");
   const [pendingFinal, setPendingFinal] = useState(null);
-  const [statusText, setStatusText] = useState("Matching 3 Card Flush table...");
+  const [statusText, setStatusText] = useState("Choose a 3 Card Flush mode...");
   const [result, setResult] = useState(null);
 
-  const dealRapidRound = useCallback((existingSeats, rNum) => {
-    const deck = shuffleDeck(createDeck(rNum * 37));
-    const dealtSeats = existingSeats.map((s) => ({
-      ...s,
-      hand: deck.splice(0, 3),
-      action: "",
-      folded: false,
-      eval: null,
-    }));
+  const dealRound = useCallback((existingSeats, rNum, modeObj) => {
+    const deck = shuffleDeck(createDeck(rNum * 41 + Date.now() % 97));
+    let antePot = 0;
+
+    const dealtSeats = existingSeats.map((s) => {
+      if (s.chips <= 0) {
+        return {
+          ...s,
+          hand: [],
+          bet: 0,
+          folded: true,
+          eliminated: true,
+          acted: true,
+          action: "Eliminated",
+          eval: null,
+        };
+      }
+      const payAnte = Math.min(s.chips, modeObj.ante);
+      antePot += payAnte;
+      return {
+        ...s,
+        hand: deck.splice(0, 3),
+        chips: s.chips - payAnte,
+        bet: 0,
+        folded: false,
+        eliminated: false,
+        allIn: s.chips - payAnte === 0,
+        acted: false,
+        action: `Ante ${payAnte}`,
+        eval: null,
+      };
+    });
+
+    const starter = dealtSeats.findIndex((s) => !s.eliminated && !s.allIn);
+
     setSeats(dealtSeats);
     setRound(rNum);
-    setPhase("BET");
-    setTurnTimer(RAPID_SECONDS);
-    setRoundWinnerId(null);
+    setPot(antePot);
+    setCurrentBet(0);
+    setPhase("BETTING");
+    setTurnIndex(starter >= 0 ? starter : 0);
+    setTurnTimer(TURN_SECONDS);
+    setWinnerIds(new Set());
     setRoundNote("");
     setPendingFinal(null);
     setStatusText(
-      `Round ${rNum}/${TOTAL_ROUNDS}: Instant 3-Card Clash — Call, Raise, Max, or Fold!`
+      `Round ${rNum}/${modeObj.rounds}: Turn-by-turn betting — Check, Call, Raise, or Fold!`
     );
     soundFX.cardDeal();
   }, []);
 
-  const handleMatched = useCallback(
-    (opps) => {
-      deductCoins(game.entryCoins);
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
       const initial = [
         {
           id: "user",
@@ -67,15 +150,22 @@ export default function ThreeCardFlushGame({ game }) {
           initials: playerName.slice(0, 2).toUpperCase(),
           avatarColor: "from-amber-400 to-rose-600",
           isUser: true,
-          chips: 1200,
+          chips: mode.startChips,
+          eliminated: false,
         },
-        ...opps.map((o) => ({ ...o, isUser: false, chips: 1200 })),
+        ...opponents.map((o) => ({
+          ...o,
+          isUser: false,
+          chips: mode.startChips,
+          eliminated: false,
+        })),
       ];
-      setMatching(false);
+      setActiveMode(mode);
       setResult(null);
-      dealRapidRound(initial, 1);
+      setSetupOpen(false);
+      dealRound(initial, 1, mode);
     },
-    [deductCoins, game.entryCoins, playerName, dealRapidRound]
+    [deductCoins, playerName, dealRound]
   );
 
   const openFinalModal = useCallback(
@@ -83,334 +173,483 @@ export default function ThreeCardFlushGame({ game }) {
       if (!finalData || result) return;
       if (finalData.won) {
         soundFX.winFanfare();
-        recordMatch({ won: true, coinDelta: game.prizeCoins });
+        recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
       } else {
         soundFX.loseTone();
         recordMatch({ won: false, coinDelta: 0 });
       }
       setResult(finalData);
     },
-    [result, game.prizeCoins, recordMatch]
+    [result, activeMode.prizeCoins, recordMatch]
   );
 
-  const resolveRapidRound = useCallback(
-    (userChoice) => {
-      if (phase !== "BET" || result) return;
-      soundFX.chipClick();
+  // Conclude Round with True Split Pot + Side Bonus + 0-Chip Elimination!
+  const concludeRound = useCallback(
+    (currSeats, finalPot) => {
+      let maxScore = -1;
+      let userBonus = 0;
 
-      const userBet =
-        userChoice === "FOLD"
-          ? 50
-          : userChoice === "MAX"
-          ? 400
-          : userChoice === "RAISE"
-          ? 250
-          : 100;
-
-      let pot = 0;
-      let userSideBonus = 0;
-
-      const evaluatedSeats = seats.map((s, idx) => {
+      const evaluated = currSeats.map((s) => {
+        if (s.eliminated) return { ...s, eval: null };
         const ev = evaluateThreeCardHand(s.hand);
-        if (idx === 0) {
-          const pay = Math.min(s.chips, userBet);
-          pot += pay;
-          if (userChoice !== "FOLD") {
-            userSideBonus = getSideBonus(ev.rank);
-          }
-          return {
-            ...s,
-            chips: s.chips - pay + userSideBonus,
-            folded: userChoice === "FOLD",
-            action:
-              userChoice === "FOLD"
-                ? "Folded"
-                : userChoice === "MAX"
-                ? "Max 400"
-                : userChoice === "RAISE"
-                ? "Raised 250"
-                : "Called 100",
-            eval: ev,
-          };
+        let bonus = 0;
+        if (!s.folded) {
+          bonus = getSideBonus(ev.rank);
+          if (s.isUser) userBonus = bonus;
+          if (ev.score > maxScore) maxScore = ev.score;
         }
-
-        const oppFold = ev.rank === 1 && Math.random() > 0.52;
-        const oppBet = oppFold ? 50 : ev.rank >= 4 ? 400 : ev.rank >= 3 ? 250 : 100;
-        const pay = Math.min(s.chips, oppBet);
-        pot += pay;
         return {
           ...s,
-          chips: s.chips - pay,
-          folded: oppFold,
-          action: oppFold
-            ? "Folded"
-            : oppBet === 400
-            ? "Max 400"
-            : oppBet === 250
-            ? "Raised 250"
-            : "Called 100",
+          chips: s.chips + bonus,
           eval: ev,
         };
       });
 
-      const active = evaluatedSeats.filter((s) => !s.folded);
-      const pool = active.length > 0 ? active : evaluatedSeats;
-      let winner = pool[0];
-      pool.forEach((s) => {
-        if (s.eval.score > winner.eval.score) winner = s;
+      const active = evaluated.filter((s) => !s.folded && !s.eliminated);
+      const winners = active.filter((s) => s.eval.score === maxScore);
+      const winSet = new Set(winners.map((w) => w.id));
+
+      const share = Math.floor(finalPot / Math.max(1, winners.length));
+      const rem = finalPot - share * winners.length;
+
+      const settled = evaluated.map((s) => {
+        let nextChips = s.chips;
+        if (winSet.has(s.id)) {
+          nextChips += share + (s.id === winners[0]?.id ? rem : 0);
+        }
+        return {
+          ...s,
+          chips: nextChips,
+          eliminated: s.eliminated || nextChips <= 0,
+        };
       });
 
-      const finalSeats = evaluatedSeats.map((s) =>
-        s.id === winner.id ? { ...s, chips: s.chips + pot } : s
-      );
-
-      setSeats(finalSeats);
+      setSeats(settled);
+      setPot(finalPot);
       setPhase("REVEAL");
-      setRoundWinnerId(winner.id);
-      const bonusNote = userSideBonus > 0 ? ` (+${userSideBonus} Flush Bonus!)` : "";
+      setWinnerIds(winSet);
+
+      const winnerNames =
+        winners.length > 1
+          ? `Split Pot: ${winners.map((w) => (w.isUser ? "You" : w.shortName)).join(" & ")}`
+          : winners[0]?.isUser
+          ? "You"
+          : winners[0]?.shortName || "Winner";
+
+      const bonusStr = userBonus > 0 ? ` (+${userBonus} Flush Bonus!)` : "";
       setRoundNote(
-        `${winner.isUser ? "You" : winner.shortName} won ${pot} chips with ${
-          winner.eval.label
-        }!${bonusNote}`
+        `${winnerNames} won ${finalPot} chips (${winners[0]?.eval?.label || "Uncontested"})!${bonusStr}`
       );
 
-      if (winner.isUser) soundFX.winFanfare();
+      if (winSet.has("user")) soundFX.winFanfare();
       else soundFX.cardSnap();
 
-      if (round >= TOTAL_ROUNDS) {
-        const ranked = [...finalSeats].sort((a, b) => b.chips - a.chips);
-        const userWon = ranked[0].isUser;
+      const userOut = settled[0].chips <= 0;
+      const aliveOpps = settled.slice(1).filter((s) => s.chips > 0);
+      const matchEnds = round >= activeMode.rounds || userOut || aliveOpps.length === 0;
+
+      if (matchEnds) {
+        const ranked = [...settled].sort((a, b) => b.chips - a.chips);
+        const userWon =
+          !userOut && (aliveOpps.length === 0 || ranked[0].isUser);
         setPendingFinal({
           won: userWon,
-          title: userWon ? "3 Card Flush Champion!" : `${ranked[0].name} Won`,
-          subtitle: `3-Round Total: ${finalSeats[0].chips} chips`,
-          coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
+          title: userWon
+            ? "3 Card Flush Champion!"
+            : userOut
+            ? "Eliminated (0 Chips)"
+            : `${ranked[0].name} Won`,
+          subtitle: `Finished with ${settled[0].chips} chips after Round ${round}/${activeMode.rounds}`,
+          coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
           scoreboard: ranked.map((s) => ({
-            name: s.name,
+            name: `${s.name}${s.chips <= 0 ? " (Out)" : ""}`,
             score: `${s.chips} chips`,
             isUser: s.isUser,
           })),
         });
       }
     },
-    [phase, result, seats, round, game.entryCoins, game.prizeCoins]
+    [round, activeMode]
   );
 
-  // Auto-open Final Result after 3.2s of Round 3 Showdown reveal
+  // Auto-open Final Result after 3.3s reveal
   useEffect(() => {
     if (!pendingFinal || result) return;
-    const t = setTimeout(() => openFinalModal(pendingFinal), 3200);
+    const t = setTimeout(() => openFinalModal(pendingFinal), 3300);
     return () => clearTimeout(t);
   }, [pendingFinal, result, openFinalModal]);
 
-  // Rapid 15s Turn Timer
-  useEffect(() => {
-    if (matching || result || phase !== "BET") return;
-    const t = setInterval(() => {
-      setTurnTimer((prev) => {
-        if (prev <= 1) {
-          resolveRapidRound("CALL");
-          return RAPID_SECONDS;
+  const performBetAction = useCallback(
+    (seatIdx, type) => {
+      if (phase !== "BETTING" || result) return;
+      const actor = seats[seatIdx];
+      if (!actor || actor.folded || actor.eliminated || actor.allIn) return;
+
+      let nextPot = pot;
+      let nextBet = currentBet;
+      const toCall = Math.max(0, currentBet - actor.bet);
+
+      const updated = seats.map((s, idx) => {
+        if (idx !== seatIdx) return s;
+        if (type === "FOLD") {
+          soundFX.cardSnap();
+          return { ...s, folded: true, acted: true, action: "Folded" };
         }
-        return prev - 1;
+        if (type === "CALL") {
+          const pay = Math.min(s.chips, toCall);
+          nextPot += pay;
+          soundFX.chipClick();
+          return {
+            ...s,
+            chips: s.chips - pay,
+            bet: s.bet + pay,
+            allIn: s.chips - pay === 0,
+            acted: true,
+            action: pay === 0 ? "Check" : `Call ${pay}`,
+          };
+        }
+        if (type === "RAISE") {
+          const desired = Math.min(
+            activeMode.maxBet - s.bet,
+            toCall + activeMode.raiseStep
+          );
+          const pay = Math.min(s.chips, Math.max(toCall, desired));
+          nextPot += pay;
+          const totalSeatBet = s.bet + pay;
+          if (totalSeatBet > nextBet) nextBet = totalSeatBet;
+          soundFX.chipClick();
+          return {
+            ...s,
+            chips: s.chips - pay,
+            bet: totalSeatBet,
+            allIn: s.chips - pay === 0,
+            acted: true,
+            action: `Raise ${totalSeatBet}`,
+          };
+        }
+        if (type === "MAX") {
+          const desired = Math.max(toCall, activeMode.maxBet - s.bet);
+          const pay = Math.min(s.chips, desired);
+          nextPot += pay;
+          const totalSeatBet = s.bet + pay;
+          if (totalSeatBet > nextBet) nextBet = totalSeatBet;
+          soundFX.chipClick();
+          return {
+            ...s,
+            chips: s.chips - pay,
+            bet: totalSeatBet,
+            allIn: s.chips - pay === 0,
+            acted: true,
+            action: `Max ${totalSeatBet}`,
+          };
+        }
+        return s;
       });
+
+      const finalSeats =
+        nextBet > currentBet
+          ? updated.map((s, idx) =>
+              idx === seatIdx || s.folded || s.eliminated || s.allIn
+                ? s
+                : { ...s, acted: false }
+            )
+          : updated;
+
+      const contenders = finalSeats.filter((s) => !s.folded && !s.eliminated);
+      if (contenders.length <= 1) {
+        concludeRound(finalSeats, nextPot);
+        return;
+      }
+
+      const needsAction = finalSeats.filter(
+        (s) => !s.folded && !s.eliminated && !s.allIn && (!s.acted || s.bet < nextBet)
+      );
+      if (needsAction.length === 0) {
+        concludeRound(finalSeats, nextPot);
+        return;
+      }
+
+      let nextIdx = (seatIdx + 1) % finalSeats.length;
+      while (
+        finalSeats[nextIdx].folded ||
+        finalSeats[nextIdx].eliminated ||
+        finalSeats[nextIdx].allIn
+      ) {
+        nextIdx = (nextIdx + 1) % finalSeats.length;
+      }
+
+      setSeats(finalSeats);
+      setPot(nextPot);
+      setCurrentBet(nextBet);
+      setTurnIndex(nextIdx);
+      setTurnTimer(TURN_SECONDS);
+      if (nextIdx === 0) {
+        soundFX.turnAlert();
+        setStatusText("Your Turn: Check/Call, Raise, Max, or Fold!");
+      } else {
+        setStatusText(`${finalSeats[nextIdx].shortName} is deciding...`);
+      }
+    },
+    [phase, result, seats, pot, currentBet, activeMode, concludeRound]
+  );
+
+  // Clean React User Timer
+  const isUserTurn =
+    !setupOpen &&
+    !result &&
+    phase === "BETTING" &&
+    turnIndex === 0 &&
+    !!seats[0] &&
+    !seats[0].folded &&
+    !seats[0].eliminated &&
+    !seats[0].allIn;
+
+  useEffect(() => {
+    if (!isUserTurn) return;
+    const id = setInterval(() => {
+      setTurnTimer((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
-    return () => clearInterval(t);
-  }, [matching, result, phase, resolveRapidRound]);
+    return () => clearInterval(id);
+  }, [isUserTurn]);
+
+  useEffect(() => {
+    if (!isUserTurn || turnTimer > 0) return;
+    const toCall = Math.max(0, currentBet - (seats[0]?.bet || 0));
+    performBetAction(0, toCall === 0 ? "CALL" : "FOLD");
+  }, [isUserTurn, turnTimer, currentBet, seats, performBetAction]);
+
+  // Opponents Turn-by-Turn AI
+  useEffect(() => {
+    if (
+      setupOpen ||
+      result ||
+      phase !== "BETTING" ||
+      turnIndex === 0 ||
+      !seats[turnIndex]
+    ) {
+      return;
+    }
+
+    const actor = seats[turnIndex];
+    const timer = setTimeout(() => {
+      const ev = evaluateThreeCardHand(actor.hand);
+      const toCall = Math.max(0, currentBet - actor.bet);
+      const roll = Math.random();
+
+      if (ev.rank >= 4 && currentBet < activeMode.maxBet && roll > 0.3) {
+        performBetAction(turnIndex, "MAX");
+      } else if (ev.rank >= 2 && currentBet < activeMode.maxBet && roll > 0.45) {
+        performBetAction(turnIndex, "RAISE");
+      } else if (ev.rank === 1 && toCall >= activeMode.raiseStep && roll > 0.35) {
+        performBetAction(turnIndex, "FOLD");
+      } else {
+        performBetAction(turnIndex, "CALL");
+      }
+    }, 760);
+
+    return () => clearTimeout(timer);
+  }, [setupOpen, result, phase, turnIndex, seats, currentBet, activeMode, performBetAction]);
 
   const user = seats[0];
-  const userEval = user?.hand?.length === 3 ? evaluateThreeCardHand(user.hand) : null;
+  const userToCall = user ? Math.max(0, currentBet - user.bet) : 0;
+  const userEval =
+    user?.hand?.length === 3 ? evaluateThreeCardHand(user.hand) : null;
   const sideBonusPreview = userEval ? getSideBonus(userEval.rank) : 0;
+
+  const renderOppSeat = (opp, seatIdx, align) => {
+    if (!opp) return null;
+    const showFaceUp = phase === "REVEAL" && !opp.folded && !opp.eliminated;
+    return (
+      <PlayerSeatBadge
+        player={opp}
+        align={align}
+        active={phase === "BETTING" && turnIndex === seatIdx}
+        folded={opp.folded || opp.eliminated}
+        winner={phase === "REVEAL" && winnerIds.has(opp.id)}
+        subtitle={`${opp.chips} chips`}
+        badgeText={
+          showFaceUp && opp.eval ? opp.eval.label : opp.action
+        }
+        badgeTone={
+          showFaceUp
+            ? "amber"
+            : opp.folded || opp.eliminated
+            ? "rose"
+            : "emerald"
+        }
+        cardsSlot={
+          !opp.eliminated && opp.hand?.length === 3 ? (
+            <div className="flex items-center -space-x-2">
+              {opp.hand.map((c) => (
+                <PlayingCard
+                  key={c.id}
+                  card={c}
+                  faceDown={!showFaceUp}
+                  size="xs"
+                  animate={showFaceUp ? "animate-deal" : ""}
+                />
+              ))}
+            </div>
+          ) : null
+        }
+      />
+    );
+  };
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`Round ${round}/${TOTAL_ROUNDS}`}
+      roundLabel={`R${round}/${activeMode.rounds} • ${activeMode.name}`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={3}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={FLUSH_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
-        {/* Opponents */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          {seats.slice(1).map((opp) => {
-            const isWinner = phase === "REVEAL" && roundWinnerId === opp.id;
-            return (
-              <div
-                key={opp.id}
-                className={`relative rounded-2xl bg-black/50 border p-2 sm:p-2.5 flex flex-col items-center gap-1.5 transition ${
-                  isWinner
-                    ? "border-amber-400 ring-2 ring-amber-400 bg-amber-500/15"
-                    : opp.folded
-                    ? "border-white/5 opacity-50"
-                    : "border-white/15"
-                }`}
-              >
-                {isWinner && (
-                  <span className="absolute -top-2.5 rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[9px] font-black inline-flex items-center gap-0.5">
-                    <Crown className="h-2.5 w-2.5" /> WINNER
-                  </span>
-                )}
+      <OvalTable
+        feltTheme="purple"
+        topSeat={renderOppSeat(seats[2], 2, "center")}
+        leftSeat={renderOppSeat(seats[1], 1, "left")}
+        rightSeat={renderOppSeat(seats[3], 3, "right")}
+        center={
+          <div className="flex flex-col items-center justify-center gap-1.5 text-center">
+            <div className="inline-flex items-center gap-2 rounded-full bg-black/75 border border-amber-400/65 px-4 py-1 text-xs font-black text-amber-300 shadow">
+              <Coins className="h-3.5 w-3.5 text-amber-400" />
+              <span>POT: {pot}</span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                Bet: {currentBet}
+              </span>
+            </div>
 
-                <div className="flex items-center gap-2 w-full">
-                  <div
-                    className={`h-8 w-8 shrink-0 rounded-full bg-gradient-to-br ${opp.avatarColor} flex items-center justify-center text-[11px] font-black text-white`}
+            <p className="text-[9px] text-amber-200/80">
+              Bonus: Color +100 • Seq +150 • Pure +250 • Trail +400
+            </p>
+
+            {phase === "REVEAL" && roundNote && (
+              <div className="rounded-2xl bg-black/90 border-2 border-amber-400 px-4 py-2 space-y-1.5 animate-deal max-w-sm">
+                <p className="text-[11px] sm:text-xs font-black text-white">
+                  {roundNote}
+                </p>
+                {!pendingFinal ? (
+                  <button
+                    onClick={() => dealRound(seats, round + 1, activeMode)}
+                    className="inline-flex items-center gap-1 rounded-lg gk-btn-primary px-4 py-1 text-[11px] font-black text-white"
                   >
-                    {opp.initials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-bold text-white">{opp.shortName}</p>
-                    <p className="text-[10px] text-amber-300 font-bold">{opp.chips} chips</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center -space-x-2.5">
-                  {(opp.hand || []).map((c) => (
-                    <PlayingCard
-                      key={c.id}
-                      card={c}
-                      faceDown={phase === "BET" || opp.folded}
-                      size={phase === "REVEAL" && !opp.folded ? "sm" : "xs"}
-                      animate={phase === "REVEAL" && !opp.folded ? "animate-deal" : ""}
-                    />
+                    Deal Round {round + 1} <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => openFinalModal(pendingFinal)}
+                    className="inline-flex items-center gap-1 rounded-lg gk-btn-gold px-4 py-1 text-[11px] font-black"
+                  >
+                    Final Result <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        }
+        bottomDock={
+          user ? (
+            <div
+              className={`rounded-2xl bg-black/70 border px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 ${
+                phase === "REVEAL" && winnerIds.has("user")
+                  ? "border-amber-400 ring-1 ring-amber-400"
+                  : isUserTurn
+                  ? "border-amber-400/70"
+                  : "border-white/15"
+              }`}
+            >
+              {/* Left: User 3 Cards + Chips + Live Hand Rank */}
+              <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-1">
+                  {(user.hand || []).map((c) => (
+                    <PlayingCard key={c.id} card={c} size="md" animate="animate-deal" />
                   ))}
                 </div>
 
-                {phase === "REVEAL" && opp.eval && (
-                  <span className="rounded-full bg-black/75 border border-white/15 px-2 py-0.5 text-[9px] font-bold text-emerald-300 text-center">
-                    {opp.folded ? "Folded" : opp.eval.label}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Center Info & Reveal Banner */}
-        <div className="flex flex-col items-center justify-center py-2 gap-2.5 text-center">
-          <div className="inline-flex items-center gap-2 rounded-full bg-black/65 border border-amber-400/50 px-5 py-1.5 text-xs sm:text-sm font-black text-amber-300">
-            <Coins className="h-4 w-4 text-amber-400" />
-            <span>3-Card Flush Clash • Round {round}/{TOTAL_ROUNDS}</span>
-          </div>
-          <p className="text-[10px] text-emerald-200/80">
-            Flush Bonus: Color +100 • Seq +150 • Pure Seq +250 • Trail +400
-          </p>
-
-          {phase === "REVEAL" && roundNote && (
-            <div className="rounded-2xl bg-black/85 border-2 border-amber-400 px-5 py-3 space-y-2 animate-deal">
-              <p className="text-xs sm:text-sm font-black text-white">{roundNote}</p>
-              {round < TOTAL_ROUNDS ? (
-                <button
-                  onClick={() => dealRapidRound(seats, round + 1)}
-                  className="inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-5 py-2 text-xs font-black text-white"
-                >
-                  Deal Round {round + 1} <ArrowRight className="h-4 w-4" />
-                </button>
-              ) : (
-                pendingFinal && (
-                  <button
-                    onClick={() => openFinalModal(pendingFinal)}
-                    className="inline-flex items-center gap-1.5 rounded-xl gk-btn-gold px-5 py-2 text-xs font-black"
-                  >
-                    View Final Result <ArrowRight className="h-4 w-4" />
-                  </button>
-                )
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* User Hand & Rapid Actions */}
-        {user && (
-          <div
-            className={`rounded-2xl bg-black/50 border p-3 sm:p-4 flex flex-col items-center gap-3 ${
-              phase === "REVEAL" && roundWinnerId === "user"
-                ? "border-amber-400 ring-2 ring-amber-400 bg-amber-500/15"
-                : "border-white/15"
-            }`}
-          >
-            <div className="flex flex-wrap items-center justify-between w-full gap-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="font-black text-white">
-                  {user.name} • <span className="text-amber-300">{user.chips} chips</span>
-                </span>
-                {phase === "BET" && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
-                      turnTimer <= 5
-                        ? "bg-rose-600 text-white animate-pulse"
-                        : "bg-amber-400/20 text-amber-300"
-                    }`}
-                  >
-                    <Clock className="h-3 w-3" /> {turnTimer}s
-                  </span>
-                )}
-              </div>
-
-              {userEval && (
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 font-bold text-emerald-300">
-                    <Sparkles className="h-3 w-3" />
-                    {userEval.label}
-                  </span>
-                  {sideBonusPreview > 0 && (
-                    <span className="rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 text-[10px] font-black">
-                      +{sideBonusPreview} BONUS
-                    </span>
+                <div className="text-[10px] sm:text-xs leading-tight">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-black text-white">{user.shortName}</span>
+                    {isUserTurn && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-mono font-black ${
+                          turnTimer <= 5
+                            ? "bg-rose-600 text-white animate-pulse"
+                            : "bg-amber-400/20 text-amber-300"
+                        }`}
+                      >
+                        <Clock className="h-2.5 w-2.5" /> {turnTimer}s
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-amber-300 font-extrabold">{user.chips} chips</p>
+                  {userEval && (
+                    <div className="flex items-center gap-1">
+                      <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
+                        <Sparkles className="h-2.5 w-2.5" /> {userEval.label}
+                      </span>
+                      {sideBonusPreview > 0 && (
+                        <span className="rounded bg-amber-400 text-slate-950 px-1 text-[8px] font-black">
+                          +{sideBonusPreview}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
+              </div>
 
-            <div className="flex items-center justify-center gap-3">
-              {(user.hand || []).map((c) => (
-                <PlayingCard key={c.id} card={c} size="lg" animate="animate-deal" />
-              ))}
+              {/* Right: Turn-by-Turn Action Buttons */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  onClick={() => performBetAction(0, "FOLD")}
+                  disabled={!isUserTurn}
+                  className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-3 py-1.5 text-[11px] font-black text-white"
+                >
+                  Fold
+                </button>
+                <button
+                  onClick={() => performBetAction(0, "CALL")}
+                  disabled={!isUserTurn}
+                  className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 px-3.5 py-1.5 text-[11px] font-black text-slate-950"
+                >
+                  {userToCall === 0
+                    ? "Check"
+                    : `Call ${Math.min(user.chips, userToCall)}`}
+                </button>
+                <button
+                  onClick={() => performBetAction(0, "RAISE")}
+                  disabled={
+                    !isUserTurn ||
+                    currentBet >= activeMode.maxBet ||
+                    user.chips <= userToCall
+                  }
+                  className="rounded-lg gk-btn-gold disabled:opacity-30 px-3 py-1.5 text-[11px] font-black"
+                >
+                  Raise +{activeMode.raiseStep}
+                </button>
+                <button
+                  onClick={() => performBetAction(0, "MAX")}
+                  disabled={
+                    !isUserTurn ||
+                    currentBet >= activeMode.maxBet ||
+                    user.chips <= userToCall
+                  }
+                  className="rounded-lg gk-btn-primary disabled:opacity-30 px-3 py-1.5 text-[11px] font-black text-white"
+                >
+                  Max ({activeMode.maxBet})
+                </button>
+              </div>
             </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-              <button
-                onClick={() => resolveRapidRound("FOLD")}
-                disabled={phase !== "BET"}
-                className="rounded-xl bg-rose-900/90 hover:bg-rose-700 disabled:opacity-35 border border-rose-500/40 px-4 py-2 text-xs font-black text-white"
-              >
-                Fold (-50)
-              </button>
-              <button
-                onClick={() => resolveRapidRound("CALL")}
-                disabled={phase !== "BET"}
-                className="rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 px-5 py-2 text-xs font-black text-slate-950"
-              >
-                Call (100)
-              </button>
-              <button
-                onClick={() => resolveRapidRound("RAISE")}
-                disabled={phase !== "BET" || user.chips < 250}
-                className="rounded-xl gk-btn-gold disabled:opacity-35 px-5 py-2 text-xs font-black"
-              >
-                Raise (250)
-              </button>
-              <button
-                onClick={() => resolveRapidRound("MAX")}
-                disabled={phase !== "BET" || user.chips < 400}
-                className="rounded-xl gk-btn-primary disabled:opacity-35 px-5 py-2 text-xs font-black text-white"
-              >
-                Max Flush (400)
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+          ) : null
+        }
+      />
     </GameShell>
   );
 }
