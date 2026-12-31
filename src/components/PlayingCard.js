@@ -2,18 +2,18 @@
 
 import { SUIT_SYMBOLS } from "@/lib/cardEngine";
 
-const SIZE_MAP = {
-  xs: "w-9 h-[52px] sm:w-10 sm:h-14 text-[10px] rounded-md",
-  sm: "w-10 h-[58px] sm:w-12 sm:h-[70px] md:w-14 md:h-20 text-[11px] sm:text-xs rounded-md sm:rounded-lg",
-  md: "w-[44px] h-[66px] sm:w-14 sm:h-20 md:w-[64px] md:h-[92px] text-xs sm:text-sm rounded-md sm:rounded-lg",
-  lg: "w-[54px] h-[78px] sm:w-16 sm:h-24 md:w-20 md:h-28 text-sm sm:text-base rounded-lg sm:rounded-xl",
+const SIZE_CLASS = {
+  xs: "gk-card-xs rounded-[4px]",
+  sm: "gk-card-sm rounded-[6px]",
+  md: "gk-card-md rounded-[7px]",
+  lg: "gk-card-lg rounded-[9px]",
 };
 
 const DRAW4_COLORS = {
-  red: "bg-gradient-to-br from-rose-500 to-red-700 border-rose-300 text-white",
-  blue: "bg-gradient-to-br from-sky-500 to-blue-700 border-sky-300 text-white",
-  green: "bg-gradient-to-br from-emerald-500 to-green-700 border-emerald-300 text-white",
-  yellow: "bg-gradient-to-br from-amber-400 to-yellow-600 border-amber-200 text-slate-950",
+  red: "bg-gradient-to-br from-rose-500 to-red-700 border-rose-200 text-white",
+  blue: "bg-gradient-to-br from-sky-500 to-blue-700 border-sky-200 text-white",
+  green: "bg-gradient-to-br from-emerald-500 to-green-700 border-emerald-200 text-white",
+  yellow: "bg-gradient-to-br from-amber-300 to-yellow-500 border-amber-100 text-slate-950",
   wild: "bg-gradient-to-br from-zinc-800 via-purple-900 to-zinc-950 border-amber-400 text-white",
 };
 
@@ -24,36 +24,32 @@ export default function PlayingCard({
   playable = false,
   dimmed = false,
   isWild = false,
+  highlight = false,
   size = "md",
   onClick,
   className = "",
   animate = "",
 }) {
-  const sizeClass = SIZE_MAP[size] || SIZE_MAP.md;
+  const sizeClass = SIZE_CLASS[size] || SIZE_CLASS.md;
 
-  // Card Back (Gamerkie Crest)
+  // Card Back (Gamerkie Crimson Crest)
   if (faceDown || !card) {
     return (
       <div
         onClick={onClick}
-        className={`gk-card shrink-0 relative select-none border border-amber-400/50 bg-gradient-to-br from-rose-800 via-red-950 to-zinc-950 shadow-lg flex items-center justify-center overflow-hidden ${sizeClass} ${
+        className={`gk-card shrink-0 relative select-none border border-amber-400/55 bg-gradient-to-br from-rose-800 via-red-950 to-zinc-950 shadow-md flex items-center justify-center overflow-hidden ${sizeClass} ${
           onClick ? "cursor-pointer hover:brightness-110" : ""
         } ${animate} ${className}`}
       >
-        <div className="absolute inset-1 rounded border border-amber-300/30 bg-[radial-gradient(circle_at_center,rgba(251,191,36,0.18),transparent_70%)]" />
-        <div className="relative z-10 flex flex-col items-center justify-center">
-          <span className="font-black tracking-tighter text-amber-300 text-[10px] sm:text-xs">
-            GK
-          </span>
-          <span className="text-[6px] sm:text-[7px] uppercase tracking-widest text-rose-200/80">
-            ARENA
-          </span>
-        </div>
+        <div className="absolute inset-[2px] rounded-[3px] border border-amber-300/30 bg-[radial-gradient(circle_at_center,rgba(251,191,36,0.22),transparent_70%)]" />
+        <span className="relative z-10 font-black tracking-tighter text-amber-300 text-[9px] sm:text-[11px]">
+          GK
+        </span>
       </div>
     );
   }
 
-  // Draw 4 Color & Action Card
+  // Draw 4 Color & Action Deck Card
   if (card.kind === "draw4") {
     const colorStyle = DRAW4_COLORS[card.color] || DRAW4_COLORS.wild;
     return (
@@ -61,15 +57,44 @@ export default function PlayingCard({
         type="button"
         onClick={onClick}
         disabled={!onClick || dimmed}
-        className={`gk-card shrink-0 relative select-none border-2 shadow-lg flex flex-col items-center justify-between p-1 sm:p-1.5 font-black transition-transform duration-150 ${sizeClass} ${colorStyle} ${
+        className={`gk-card shrink-0 relative select-none border-[1.5px] shadow-md flex flex-col items-center justify-between p-0.5 sm:p-1 font-black transition-transform duration-150 ${sizeClass} ${colorStyle} ${
           selected ? "-translate-y-2.5 ring-2 ring-amber-300 z-30" : ""
         } ${playable && !dimmed ? "hover:-translate-y-1.5 cursor-pointer" : ""} ${
-          dimmed ? "opacity-50 grayscale-[40%] cursor-not-allowed" : ""
+          dimmed ? "opacity-45 grayscale-[35%] cursor-not-allowed" : ""
         } ${animate} ${className}`}
       >
-        <span className="self-start leading-none text-[10px] sm:text-[11px]">{card.label}</span>
-        <span className="text-base sm:text-xl font-black drop-shadow">{card.label}</span>
-        <span className="self-end leading-none text-[10px] sm:text-[11px] rotate-180">{card.label}</span>
+        <span className="self-start leading-none text-[8px] sm:text-[10px]">{card.label}</span>
+        <span className="text-sm sm:text-base font-black leading-none drop-shadow">
+          {card.label}
+        </span>
+        <span className="self-end leading-none text-[8px] sm:text-[10px] rotate-180">
+          {card.label}
+        </span>
+      </button>
+    );
+  }
+
+  // Printed Joker Card (For Indian Rummy)
+  if (card.isPrintedJoker || card.suit === "joker") {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={!onClick}
+        className={`gk-card shrink-0 relative select-none bg-gradient-to-b from-amber-100 via-yellow-200 to-amber-300 border border-amber-500 shadow-md flex flex-col items-center justify-between p-0.5 sm:p-1 text-rose-700 font-black transition-transform duration-150 ${sizeClass} ${
+          selected ? "-translate-y-2.5 ring-2 ring-amber-400 z-30" : ""
+        } ${playable && !dimmed ? "hover:-translate-y-1.5 cursor-pointer" : ""} ${
+          dimmed ? "opacity-45 cursor-not-allowed" : ""
+        } ${animate} ${className}`}
+      >
+        <span className="self-start text-[8px] leading-none">★</span>
+        <div className="flex flex-col items-center leading-none">
+          <span className="text-base sm:text-lg">🃏</span>
+          <span className="text-[7px] sm:text-[8px] font-black tracking-tighter text-slate-900">
+            JOKER
+          </span>
+        </div>
+        <span className="self-end text-[8px] leading-none">★</span>
       </button>
     );
   }
@@ -84,41 +109,41 @@ export default function PlayingCard({
       type="button"
       onClick={onClick}
       disabled={!onClick}
-      className={`gk-card shrink-0 relative select-none bg-gradient-to-b from-white to-slate-100 border shadow-md flex flex-col justify-between p-1 sm:p-1.5 text-left transition-transform duration-150 ${sizeClass} ${textColor} ${
+      className={`gk-card shrink-0 relative select-none bg-gradient-to-b from-white to-slate-100 border shadow-md flex flex-col justify-between p-[3px] sm:p-1 text-left transition-transform duration-150 ${sizeClass} ${textColor} ${
         selected
-          ? "-translate-y-2.5 border-amber-400 ring-2 ring-amber-400 shadow-amber-500/30 z-30"
+          ? "-translate-y-2.5 border-amber-400 ring-2 ring-amber-400 z-30"
+          : highlight
+          ? "border-emerald-400 ring-2 ring-emerald-400 shadow-emerald-400/30 z-10"
           : playable && !dimmed
           ? "border-slate-300 hover:-translate-y-1.5 hover:border-amber-400 cursor-pointer"
           : "border-slate-300/90"
-      } ${dimmed ? "opacity-50 brightness-75 cursor-not-allowed" : ""} ${animate} ${className}`}
+      } ${dimmed ? "opacity-45 brightness-75 cursor-not-allowed" : ""} ${animate} ${className}`}
     >
-      {/* Top-Left Rank & Suit (Always Visible in Single-Line Fan) */}
+      {/* Top-Left Rank & Suit */}
       <div className="flex flex-col items-center leading-none w-fit">
-        <span className="font-black tracking-tighter text-[11px] sm:text-[13px]">
-          {card.rank}
-        </span>
-        <span className="text-[10px] sm:text-xs -mt-0.5">{suitSymbol}</span>
+        <span className="font-black tracking-tighter leading-none">{card.rank}</span>
+        <span className="text-[0.85em] leading-none">{suitSymbol}</span>
       </div>
 
-      {/* Center Pip */}
+      {/* Center Suit Pip */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <span className="text-lg sm:text-2xl opacity-85">{suitSymbol}</span>
+        <span className="text-[1.45em] opacity-85 leading-none">{suitSymbol}</span>
       </div>
 
-      {/* Wild Joker Tag (Rummy) */}
+      {/* Wild Joker Tag */}
       {isWild && (
-        <span className="absolute top-0.5 right-0.5 bg-amber-400 text-slate-950 text-[7px] sm:text-[8px] font-black px-0.5 sm:px-1 rounded">
+        <span className="absolute top-[2px] right-[2px] bg-amber-400 text-slate-950 text-[6px] sm:text-[7px] font-black px-[2px] rounded leading-tight">
           JKR
         </span>
       )}
 
-      {/* Bottom-Right Mirrored */}
-      <div className="flex flex-col items-center leading-none w-fit self-end rotate-180">
-        <span className="font-black tracking-tighter text-[11px] sm:text-[13px]">
-          {card.rank}
-        </span>
-        <span className="text-[10px] sm:text-xs -mt-0.5">{suitSymbol}</span>
-      </div>
+      {/* Bottom-Right Mirrored (hidden on xs for crispness) */}
+      {size !== "xs" && (
+        <div className="flex flex-col items-center leading-none w-fit self-end rotate-180">
+          <span className="font-black tracking-tighter leading-none">{card.rank}</span>
+          <span className="text-[0.85em] leading-none">{suitSymbol}</span>
+        </div>
+      )}
     </button>
   );
 }
