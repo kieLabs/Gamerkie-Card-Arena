@@ -117,7 +117,7 @@ export default function GameShell({
     setIsLandscapeMode(true);
     if (!locked) {
       setOrientationTip("Phone ko sideways (Landscape) rotate karein!");
-      setTimeout(() => setOrientationTip(""), 3000);
+      setTimeout(() => setOrientationTip(""), 2800);
     }
   };
 
@@ -125,66 +125,66 @@ export default function GameShell({
     soundFX.chipClick();
     setShowEmotes(false);
     setActiveToast(`You: ${text}`);
-    setTimeout(() => setActiveToast(""), 2000);
+    setTimeout(() => setActiveToast(""), 1900);
   };
 
   return (
-    <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[#0b060a] select-none">
-      {/* Compact Pro Arena Top HUD */}
-      <header className="shrink-0 z-30 border-b border-rose-500/25 bg-gradient-to-r from-[#1c0916] via-[#130710] to-[#1c0916]">
-        <div className="mx-auto max-w-7xl px-2 sm:px-3 py-1.5 flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+    <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[#09050a] select-none">
+      {/* Ultra-Compact 36px Pro HUD */}
+      <header className="shrink-0 z-30 border-b border-rose-500/25 bg-gradient-to-r from-[#1c0815] via-[#12060f] to-[#1c0815]">
+        <div className="mx-auto max-w-7xl px-2 py-1 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
             <Link
               href="/"
-              className="inline-flex items-center justify-center h-8 w-8 rounded-xl bg-white/5 border border-white/10 text-slate-200 hover:bg-rose-600 transition shrink-0"
+              className="inline-flex items-center justify-center h-7 w-7 rounded-lg bg-white/5 border border-white/10 text-slate-200 hover:bg-rose-600 transition shrink-0"
               title="Back to Lobby"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-3.5 w-3.5" />
             </Link>
-            <div className="min-w-0">
+            <div className="min-w-0 leading-tight">
               <div className="flex items-center gap-1.5">
-                <h1 className="truncate text-xs sm:text-sm font-black text-white leading-tight">
+                <h1 className="truncate text-[11px] sm:text-xs font-black text-white">
                   {game.title}
                 </h1>
                 {roundLabel && (
-                  <span className="hidden sm:inline-block rounded-full bg-rose-600/25 border border-rose-500/40 px-2 py-0.5 text-[10px] font-extrabold text-rose-200 shrink-0">
+                  <span className="hidden sm:inline-block rounded-full bg-rose-600/25 border border-rose-500/40 px-1.5 py-[1px] text-[9px] font-extrabold text-rose-200 shrink-0">
                     {roundLabel}
                   </span>
                 )}
               </div>
               {statusText && (
-                <p className="truncate text-[10px] text-amber-300 font-semibold leading-tight">
+                <p className="truncate text-[9px] sm:text-[10px] text-amber-300 font-semibold">
                   {statusText}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {headerExtra}
 
-            <div className="flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/40 px-2 py-1 text-[10px] sm:text-xs font-extrabold text-amber-300">
-              <Coins className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-amber-400" />
+            <div className="flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+              <Coins className="h-3 w-3 text-amber-400" />
               <span>{coins.toLocaleString()}</span>
             </div>
 
             <button
               onClick={handleToggleLandscape}
               title="Landscape Mode"
-              className={`h-8 px-1.5 sm:px-2 rounded-xl border flex items-center gap-1 text-[10px] font-black transition ${
+              className={`h-7 px-1.5 rounded-lg border flex items-center gap-1 text-[9px] font-black transition ${
                 isLandscapeMode
                   ? "bg-amber-400 text-slate-950 border-amber-300"
                   : "bg-white/5 border-white/10 text-slate-200 hover:border-amber-400/50"
               }`}
             >
-              <Smartphone className="h-3.5 w-3.5 rotate-90" />
+              <Smartphone className="h-3 w-3 rotate-90" />
               <span className="hidden md:inline">Landscape</span>
             </button>
 
             <button
               onClick={handleToggleFullscreen}
               title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-              className={`h-8 w-8 rounded-xl border flex items-center justify-center transition ${
+              className={`h-7 w-7 rounded-lg border flex items-center justify-center transition ${
                 isFullscreen
                   ? "bg-rose-600 text-white border-rose-400"
                   : "bg-white/5 border-white/10 text-slate-200 hover:border-rose-400/50"
@@ -192,27 +192,27 @@ export default function GameShell({
               aria-label="Toggle Fullscreen"
             >
               {isFullscreen ? (
-                <Minimize2 className="h-3.5 w-3.5" />
+                <Minimize2 className="h-3 w-3" />
               ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Maximize2 className="h-3 w-3" />
               )}
             </button>
 
             <div className="relative">
               <button
                 onClick={() => setShowEmotes((v) => !v)}
-                className="h-8 w-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-300 hover:bg-white/10"
+                className="h-7 w-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-amber-300 hover:bg-white/10"
                 aria-label="Table Reactions"
               >
-                <Smile className="h-3.5 w-3.5" />
+                <Smile className="h-3 w-3" />
               </button>
               {showEmotes && (
-                <div className="absolute right-0 mt-1.5 w-36 rounded-2xl border border-amber-400/40 bg-[#1a0b15] p-1.5 shadow-2xl z-50 space-y-1">
+                <div className="absolute right-0 mt-1 w-32 rounded-xl border border-amber-400/40 bg-[#1a0b15] p-1 shadow-2xl z-50 space-y-0.5">
                   {QUICK_REACTIONS.map((rx) => (
                     <button
                       key={rx}
                       onClick={() => triggerReaction(rx)}
-                      className="w-full rounded-lg px-2 py-1 text-left text-xs font-bold text-slate-100 hover:bg-rose-600/30"
+                      className="w-full rounded-lg px-2 py-1 text-left text-[11px] font-bold text-slate-100 hover:bg-rose-600/30"
                     >
                       {rx}
                     </button>
@@ -223,63 +223,63 @@ export default function GameShell({
 
             <button
               onClick={toggleSound}
-              className="h-8 w-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white"
+              className="h-7 w-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white"
               aria-label="Toggle Sound"
             >
               {soundMuted ? (
-                <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                <VolumeX className="h-3 w-3 text-rose-400" />
               ) : (
-                <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                <Volume2 className="h-3 w-3 text-emerald-400" />
               )}
             </button>
 
             <button
               onClick={() => setShowRules(true)}
-              className="h-8 w-8 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white"
+              className="h-7 w-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white"
               aria-label="How to Play"
             >
-              <HelpCircle className="h-3.5 w-3.5" />
+              <HelpCircle className="h-3 w-3" />
             </button>
           </div>
         </div>
       </header>
 
       {(orientationTip || activeToast) && (
-        <div className="fixed top-12 left-1/2 -translate-x-1/2 z-40 rounded-full bg-black/90 border border-amber-400/60 px-4 py-1 text-xs font-black text-amber-300 shadow-xl animate-deal">
+        <div className="fixed top-10 left-1/2 -translate-x-1/2 z-40 rounded-full bg-black/90 border border-amber-400/60 px-3.5 py-1 text-[11px] font-black text-amber-300 shadow-xl animate-deal">
           {activeToast || orientationTip}
         </div>
       )}
 
-      {/* Fixed-Viewport Full-Width Table Stage */}
-      <main className="gk-arena-stage flex-1 min-h-0 w-full mx-auto max-w-6xl px-1.5 sm:px-3 py-1.5 flex flex-col overflow-hidden">
+      {/* Fixed-Viewport Full Table Stage (ZERO Vertical Scroll) */}
+      <main className="gk-arena-stage flex-1 min-h-0 w-full mx-auto max-w-7xl px-1 sm:px-2 py-1 flex flex-col overflow-hidden">
         {children}
       </main>
 
       {/* How to Play Modal */}
       {showRules && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#190d16] p-5 shadow-2xl max-h-[88dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h2 className="text-base sm:text-lg font-black text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3">
+          <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#190d16] p-4 shadow-2xl max-h-[90dvh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <h2 className="text-sm sm:text-base font-black text-white">
                 How to Play {game.title}
               </h2>
               <button
                 onClick={() => setShowRules(false)}
                 className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
+            <p className="mt-2.5 text-xs text-slate-300 leading-relaxed">
               {game.description}
             </p>
-            <ul className="mt-3 space-y-2 text-xs sm:text-sm text-slate-200">
+            <ul className="mt-2.5 space-y-1.5 text-xs text-slate-200">
               {game.rules.map((rule, i) => (
                 <li
                   key={i}
-                  className="flex items-start gap-2 rounded-lg bg-white/5 p-2.5"
+                  className="flex items-start gap-2 rounded-lg bg-white/5 p-2"
                 >
-                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-rose-600 text-[11px] font-black text-white">
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-rose-600 text-[10px] font-black text-white">
                     {i + 1}
                   </span>
                   <span>{rule}</span>
@@ -288,83 +288,97 @@ export default function GameShell({
             </ul>
             <button
               onClick={() => setShowRules(false)}
-              className="mt-4 w-full rounded-xl gk-btn-primary py-2.5 text-sm font-bold text-white"
+              className="mt-3 w-full rounded-xl gk-btn-primary py-2 text-xs font-black text-white"
             >
-              Got It, Back to Table
+              Back to Table
             </button>
           </div>
         </div>
       )}
 
-      {/* Match Result Overlay */}
+      {/* Landscape-Proof Result Overlay (Never Cuts Off Buttons!) */}
       {result && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4">
-          <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-gradient-to-b from-[#23101c] to-[#10070d] p-5 text-center shadow-2xl animate-deal max-h-[90dvh] overflow-y-auto">
-            <div
-              className={`mx-auto flex h-12 w-12 items-center justify-center rounded-2xl shadow-lg ${
-                result.won
-                  ? "bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950"
-                  : "bg-gradient-to-br from-rose-600 to-red-900 text-white"
-              }`}
-            >
-              <Trophy className="h-7 w-7" />
-            </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4">
+          <div className="w-full max-w-2xl rounded-2xl border border-amber-400/45 bg-gradient-to-b from-[#23101c] to-[#10070d] p-3.5 sm:p-5 shadow-2xl animate-deal max-h-[94dvh] overflow-y-auto no-scrollbar">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              {/* Left Column: Trophy + Headline + Coins */}
+              <div className="flex flex-col items-center text-center">
+                <div
+                  className={`flex h-11 w-11 sm:h-14 sm:w-14 items-center justify-center rounded-2xl shadow-lg ${
+                    result.won
+                      ? "bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950"
+                      : "bg-gradient-to-br from-rose-600 to-red-900 text-white"
+                  }`}
+                >
+                  <Trophy className="h-6 w-6 sm:h-8 sm:w-8" />
+                </div>
 
-            <h2 className="mt-3 text-xl font-black text-white">{result.title}</h2>
-            <p className="mt-1 text-xs sm:text-sm text-slate-300">{result.subtitle}</p>
+                <h2 className="mt-2 text-base sm:text-xl font-black text-white">
+                  {result.title}
+                </h2>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-slate-300">
+                  {result.subtitle}
+                </p>
 
-            {typeof result.coinDelta === "number" && (
-              <div
-                className={`mt-3 inline-flex items-center gap-2 rounded-full px-4 py-1 text-xs sm:text-sm font-black ${
-                  result.coinDelta >= 0
-                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                    : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                }`}
-              >
-                <Coins className="h-4 w-4" />
-                <span>
-                  {result.coinDelta >= 0
-                    ? `+${result.coinDelta} Gamerkie Coins`
-                    : `${result.coinDelta} Gamerkie Coins`}
-                </span>
-              </div>
-            )}
-
-            {result.scoreboard && result.scoreboard.length > 0 && (
-              <div className="mt-3.5 rounded-xl bg-black/40 border border-white/10 p-2.5 text-left space-y-1">
-                {result.scoreboard.map((row, idx) => (
+                {typeof result.coinDelta === "number" && (
                   <div
-                    key={idx}
-                    className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
-                      row.isUser
-                        ? "bg-amber-500/20 text-amber-200 font-bold"
-                        : "text-slate-300"
+                    className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-black ${
+                      result.coinDelta >= 0
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                        : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
                     }`}
                   >
+                    <Coins className="h-3.5 w-3.5" />
                     <span>
-                      #{idx + 1} {row.name}
+                      {result.coinDelta >= 0
+                        ? `+${result.coinDelta} Gamerkie Coins`
+                        : `${result.coinDelta} Gamerkie Coins`}
                     </span>
-                    <span className="font-mono font-bold">{row.score}</span>
                   </div>
-                ))}
+                )}
               </div>
-            )}
 
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <Link
-                href="/"
-                className="inline-flex items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 py-2.5 text-sm font-bold text-slate-200 hover:bg-white/10"
-              >
-                <Home className="h-4 w-4" />
-                Lobby
-              </Link>
-              <button
-                onClick={onPlayAgain}
-                className="inline-flex items-center justify-center gap-2 rounded-xl gk-btn-primary py-2.5 text-sm font-bold text-white"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Play Again
-              </button>
+              {/* Right Column: Scoreboard + Action Buttons */}
+              <div className="flex flex-col gap-2.5">
+                {result.scoreboard && result.scoreboard.length > 0 && (
+                  <div className="rounded-xl bg-black/45 border border-white/10 p-2 text-left space-y-1">
+                    {result.scoreboard.map((row, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex items-center justify-between rounded-lg px-2 py-1 text-[11px] ${
+                          row.isUser
+                            ? "bg-amber-500/20 text-amber-200 font-bold"
+                            : "text-slate-300"
+                        }`}
+                      >
+                        <span className="truncate pr-2">
+                          #{idx + 1} {row.name}
+                        </span>
+                        <span className="font-mono font-bold shrink-0">
+                          {row.score}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    href="/"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2 text-xs font-black text-slate-200 hover:bg-white/10"
+                  >
+                    <Home className="h-3.5 w-3.5" />
+                    Lobby
+                  </Link>
+                  <button
+                    onClick={onPlayAgain}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl gk-btn-primary py-2 text-xs font-black text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Play Again
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
