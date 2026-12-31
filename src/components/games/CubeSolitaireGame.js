@@ -114,7 +114,7 @@ function findSmartSolitaireHint(board) {
       return {
         type: "tableau",
         cardId: top.id,
-        text: `Hint: Send ${top.rank} (Col${c + 1}) to Foundation!`,
+        text: `Hint: Send ${top.rank} (Col ${c + 1}) to Foundation!`,
       };
     }
   }
@@ -137,23 +137,137 @@ function findSmartSolitaireHint(board) {
         return {
           type: "tableau",
           cardId: leadCard.id,
-          text: `Hint: Move ${leadCard.rank} (Col${c + 1}) → Col ${dest + 1}!`, }; } } }  if (topWaste) { for (let dest = 0; dest < 7; dest++) { if (canStackTableau(topWaste, board.tableau[dest])) { return { type: "waste", cardId: topWaste.id, text: `Hint: Move ${topWaste.rank} from Waste → Col ${dest + 1}!`, }; } } }  if (board.stock.length > 0 \vert{}\vert{} board.waste.length > 0) { return { type: "stock", cardId: null, text: "Hint: Tap the Stock deck for a fresh card!", }; }  return { type: "none", cardId: null, text: "No moves left — tap Submit to lock your score!", }; }  // Compute dynamic vertical overlap so long columns NEVER clip on mobile or landscape function getColumnOverlap(colLength, isFaceUp) { if (colLength >= 11) return isFaceUp ? -40 : -46; if (colLength >= 8) return isFaceUp ? -36 : -42; return isFaceUp ? -32 : -38; }  export default function CubeSolitaireGame({ game }) { const { playerName, deductCoins, recordMatch } = useWallet();  const [setupOpen, setSetupOpen] = useState(true); const [activeMode, setActiveMode] = useState(CUBE_MODES[0]); const [rival, setRival] = useState(null); const [board, setBoard] = useState({ tableau: [[], [], [], [], [], [], []], stock: [], waste: [], foundations: [[], [], [], []], }); const [history, setHistory] = useState([]); const [selected, setSelected] = useState(null); const [lastMovedInfo, setLastMovedInfo] = useState(null); // Prevents double-tap ping-pong const [hintInfo, setHintInfo] = useState(null); const [autoCompleting, setAutoCompleting] = useState(false);  const [score, setScore] = useState(0); const [rivalScore, setRivalScore] = useState(0); const [combo, setCombo] = useState(0); const [timeLeft, setTimeLeft] = useState(180); const [statusText, setStatusText] = useState("Choose a Cube Solitaire mode..."); const [result, setResult] = useState(null);  const handleStartMatch = useCallback( ({ mode, opponents }) => { deductCoins(mode.entryCoins); setActiveMode(mode); setRival(opponents[0] \vert{}\vert{} null); setBoard(dealSolitaireState()); setHistory([]); setSelected(null); setLastMovedInfo(null); setHintInfo(null); setAutoCompleting(false); setScore(0); setRivalScore(0); setCombo(0); setTimeLeft(mode.seconds); setResult(null); setSetupOpen(false); setStatusText("Double-tap any card for Smart Auto-Move, or tap Hint!"); soundFX.cardDeal(); }, [deductCoins] );  const finishRace = useCallback( (finalUserScore, finalRivalScore, reason, clearedAll = false) => { if (result) return; setAutoCompleting(false); const isSolo = activeMode.opponents === 0; const userWon = isSolo ? clearedAll \vert{}\vert{} finalUserScore >= activeMode.soloTarget : finalUserScore >= finalRivalScore;  if (userWon) { soundFX.winFanfare(); recordMatch({ won: true, coinDelta: activeMode.prizeCoins }); } else { soundFX.loseTone(); recordMatch({ won: false, coinDelta: 0 }); }  setResult({ won: userWon, title: userWon ? isSolo ? "Solo Speed Mastered!" : "Cube Solitaire Winner!" : isSolo ? "Target Missed" : `${rival?.shortName} Finished Ahead`,
+          text: `Hint: Move ${leadCard.rank} (Col ${c + 1}) to Col ${dest + 1}!`,
+        };
+      }
+    }
+  }
+
+  if (topWaste) {
+    for (let dest = 0; dest < 7; dest++) {
+      if (canStackTableau(topWaste, board.tableau[dest])) {
+        return {
+          type: "waste",
+          cardId: topWaste.id,
+          text: `Hint: Move ${topWaste.rank} from Waste to Col ${dest + 1}!`,
+        };
+      }
+    }
+  }
+
+  if (board.stock.length > 0 || board.waste.length > 0) {
+    return {
+      type: "stock",
+      cardId: null,
+      text: "Hint: Tap the Stock deck for a fresh card!",
+    };
+  }
+
+  return {
+    type: "none",
+    cardId: null,
+    text: "No moves left — tap Submit to lock your score!",
+  };
+}
+
+function getColumnOverlap(colLength, isFaceUp) {
+  if (colLength >= 11) return isFaceUp ? -40 : -46;
+  if (colLength >= 8) return isFaceUp ? -36 : -42;
+  return isFaceUp ? -32 : -38;
+}
+
+export default function CubeSolitaireGame({ game }) {
+  const { playerName, deductCoins, recordMatch } = useWallet();
+
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(CUBE_MODES[0]);
+  const [rival, setRival] = useState(null);
+  const [board, setBoard] = useState({
+    tableau: [[], [], [], [], [], [], []],
+    stock: [],
+    waste: [],
+    foundations: [[], [], [], []],
+  });
+  const [history, setHistory] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [lastMovedInfo, setLastMovedInfo] = useState(null);
+  const [hintInfo, setHintInfo] = useState(null);
+  const [autoCompleting, setAutoCompleting] = useState(false);
+
+  const [score, setScore] = useState(0);
+  const [rivalScore, setRivalScore] = useState(0);
+  const [combo, setCombo] = useState(0);
+  const [timeLeft, setTimeLeft] = useState(180);
+  const [statusText, setStatusText] = useState("Choose a Cube Solitaire mode...");
+  const [result, setResult] = useState(null);
+
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
+      setActiveMode(mode);
+      setRival(opponents[0] || null);
+      setBoard(dealSolitaireState());
+      setHistory([]);
+      setSelected(null);
+      setLastMovedInfo(null);
+      setHintInfo(null);
+      setAutoCompleting(false);
+      setScore(0);
+      setRivalScore(0);
+      setCombo(0);
+      setTimeLeft(mode.seconds);
+      setResult(null);
+      setSetupOpen(false);
+      setStatusText("Double-tap any card for Smart Auto-Move, or tap Hint!");
+      soundFX.cardDeal();
+    },
+    [deductCoins]
+  );
+
+  const finishRace = useCallback(
+    (finalUserScore, finalRivalScore, reason, clearedAll = false) => {
+      if (result) return;
+      setAutoCompleting(false);
+      const isSolo = activeMode.opponents === 0;
+      const userWon = isSolo
+        ? clearedAll || finalUserScore >= activeMode.soloTarget
+        : finalUserScore >= finalRivalScore;
+
+      if (userWon) {
+        soundFX.winFanfare();
+        recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
+      } else {
+        soundFX.loseTone();
+        recordMatch({ won: false, coinDelta: 0 });
+      }
+
+      setResult({
+        won: userWon,
+        title: userWon
+          ? isSolo
+            ? "Solo Speed Mastered!"
+            : "Cube Solitaire Winner!"
+          : isSolo
+          ? "Target Missed"
+          : `${rival?.shortName} Finished Ahead`,
         subtitle: isSolo
-          ? `${reason} • Score: ${finalUserScore} / Goal ${activeMode.soloTarget}` : `${reason} • ${finalUserScore} pts vs${finalRivalScore} pts`,
+          ? `${reason} • Score: ${finalUserScore} / Goal ${activeMode.soloTarget}`
+          : `${reason} • ${finalUserScore} pts vs ${finalRivalScore} pts`,
         coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
         scoreboard: isSolo
           ? [
-              { name: playerName, score: `${finalUserScore} pts`, isUser: true }, { name: "Solo Target", score: `${activeMode.soloTarget} pts` },
+              { name: playerName, score: `${finalUserScore} pts`, isUser: true },
+              { name: "Solo Target", score: `${activeMode.soloTarget} pts` },
             ]
           : [
-              { name: playerName, score: `${finalUserScore} pts`, isUser: true }, { name: rival?.name \vert{}\vert{} "Challenger", score: `${finalRivalScore} pts` },
+              { name: playerName, score: `${finalUserScore} pts`, isUser: true },
+              { name: rival?.name || "Challenger", score: `${finalRivalScore} pts` },
             ].sort((a, b) => parseInt(b.score, 10) - parseInt(a.score, 10)),
       });
     },
     [result, activeMode, rival, playerName, recordMatch]
   );
 
-  // Clean Decoupled Timer & Realistic Rival Pacing
   useEffect(() => {
     if (setupOpen || result) return;
     const timer = setInterval(() => {
@@ -187,7 +301,6 @@ function findSmartSolitaireHint(board) {
     return allFaceUp && board.stock.length === 0 && board.waste.length === 0;
   }, [setupOpen, result, autoCompleting, foundationCount, board]);
 
-  // Step-by-Step Animated Auto-Complete Sweep!
   useEffect(() => {
     if (!autoCompleting || result) return;
     const timer = setTimeout(() => {
@@ -225,7 +338,6 @@ function findSmartSolitaireHint(board) {
     return () => clearTimeout(timer);
   }, [autoCompleting, result, board]);
 
-  // Victory Detection when all 52 cards reach Foundations
   useEffect(() => {
     if (!setupOpen && !result && foundationCount === 52) {
       const timeBonus = timeLeft * 12;
@@ -347,9 +459,7 @@ function findSmartSolitaireHint(board) {
     return true;
   };
 
-  // Ping-Pong Free Smart Double-Tap Auto-Move!
   const autoMoveSelection = (sel) => {
-    // 1. Always prioritize Foundation first
     for (let f = 0; f < 4; f++) {
       if (tryMove(sel, "foundation", f)) return true;
     }
@@ -363,7 +473,6 @@ function findSmartSolitaireHint(board) {
     const isBaseKing =
       sel.source === "tableau" && sel.index === 0 && SOL_VAL[movingCard.rank] === 13;
 
-    // 2. Non-empty tableau columns (skipping the exact column it just came from!)
     for (let c = 0; c < 7; c++) {
       if (board.tableau[c].length === 0) continue;
       if (
@@ -376,7 +485,6 @@ function findSmartSolitaireHint(board) {
       if (tryMove(sel, "tableau", c)) return true;
     }
 
-    // 3. Empty tableau column (ONLY if King is NOT already sitting at index 0!)
     if (!isBaseKing) {
       for (let c = 0; c < 7; c++) {
         if (board.tableau[c].length === 0 && tryMove(sel, "tableau", c)) return true;
@@ -394,7 +502,7 @@ function findSmartSolitaireHint(board) {
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`${mins}:${secs} •${foundationCount}/52`}
+      roundLabel={`${mins}:${secs} • ${foundationCount}/52`}
       result={result}
       onPlayAgain={() => setSetupOpen(true)}
     >
@@ -407,7 +515,6 @@ function findSmartSolitaireHint(board) {
       )}
 
       <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-blue p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
-        {/* Top Compact Scoreboard + Stock/Foundations Row (Landscape-Friendly Single Strip) */}
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-black/50 border border-white/10 px-2 py-1 text-[10px] sm:text-xs">
           <div className="flex items-center gap-2">
             <span className="font-black text-amber-300">
@@ -435,7 +542,6 @@ function findSmartSolitaireHint(board) {
           </div>
         </div>
 
-        {/* Stock, Waste & 4 Foundations */}
         <div className="shrink-0 flex items-center justify-between gap-2 rounded-xl bg-black/25 border border-white/10 px-2 py-1">
           <div className="flex items-center gap-2">
             <div
@@ -504,7 +610,6 @@ function findSmartSolitaireHint(board) {
           </div>
         </div>
 
-        {/* 7-Column Dynamically Compressed Tableau (Zero Clipping!) */}
         <div className="flex-1 min-h-0 grid grid-cols-7 gap-1 sm:gap-1.5 overflow-hidden pt-0.5">
           {board.tableau.map((col, colIdx) => (
             <div
@@ -577,7 +682,6 @@ function findSmartSolitaireHint(board) {
           ))}
         </div>
 
-        {/* Bottom Ultra-Compact Controls */}
         <div className="shrink-0 flex items-center justify-between gap-2 pt-1 border-t border-white/10">
           <div className="flex items-center gap-1.5">
             <button
