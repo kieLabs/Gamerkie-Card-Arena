@@ -6,13 +6,13 @@ export function PlayerSeatBadge({
   player,
   subtitle = "",
   badgeText = "",
-  badgeTone = "emerald", // emerald | amber | rose | sky
+  badgeTone = "emerald",
   active = false,
   folded = false,
   winner = false,
   isDealer = false,
   cardsSlot = null,
-  align = "center", // center | left | right
+  align = "center",
 }) {
   if (!player) return null;
 
@@ -33,16 +33,14 @@ export function PlayerSeatBadge({
           : "items-center"
       } ${folded ? "opacity-45 grayscale-[30%]" : ""}`}
     >
-      {/* Winner Crown Tag */}
       {winner && (
         <span className="rounded-full bg-amber-400 text-slate-950 px-1.5 py-[1px] text-[8px] font-black inline-flex items-center gap-0.5 shadow z-20">
           <Crown className="h-2.5 w-2.5" /> WIN
         </span>
       )}
 
-      {/* Compact Circular Avatar + Name Pill */}
       <div
-        className={`flex items-center gap-1.5 rounded-full bg-black/75 backdrop-blur-sm border px-1.5 py-0.5 shadow-lg max-w-[128px] sm:max-w-[155px] ${
+        className={`flex items-center gap-1.5 rounded-full bg-black/75 backdrop-blur-sm border px-1.5 py-0.5 shadow-lg max-w-[126px] sm:max-w-[150px] ${
           winner
             ? "border-amber-400 ring-2 ring-amber-400"
             : active
@@ -73,7 +71,6 @@ export function PlayerSeatBadge({
         </div>
       </div>
 
-      {/* Optional Action/Status Pill */}
       {badgeText && (
         <span
           className={`rounded-full border px-1.5 py-[1px] text-[8px] font-black leading-tight ${
@@ -84,14 +81,13 @@ export function PlayerSeatBadge({
         </span>
       )}
 
-      {/* Optional Compact Cards Preview (Poker / Win Patti / 3 Card Flush / Gin Rummy) */}
       {cardsSlot && <div className="mt-0.5">{cardsSlot}</div>}
     </div>
   );
 }
 
 export default function OvalTable({
-  feltTheme = "green", // green | blue | purple
+  feltTheme = "green",
   topSeat = null,
   leftSeat = null,
   rightSeat = null,
@@ -109,36 +105,30 @@ export default function OvalTable({
   return (
     <div className="flex-1 min-h-0 w-full flex flex-col justify-between gap-1 overflow-hidden">
       {/* Main Oval Felt Arena */}
-      <div className="flex-1 min-h-0 relative flex items-center justify-center px-1 py-0.5">
-        {/* Wood & Gold Oval Rim */}
-        <div className="relative w-full h-full max-w-5xl rounded-[54px] sm:rounded-[90px] gk-oval-rim p-[5px] sm:p-[7px] flex">
-          {/* Inner Felt Surface */}
+      <div className="flex-1 min-h-0 relative flex items-center justify-center px-1">
+        <div className="relative w-full h-full max-w-6xl rounded-[48px] sm:rounded-[84px] gk-oval-rim p-[4px] sm:p-[6px] flex">
           <div
-            className={`relative flex-1 w-full h-full rounded-[48px] sm:rounded-[84px] ${feltClass} overflow-hidden flex flex-col justify-between`}
+            className={`relative flex-1 w-full h-full rounded-[44px] sm:rounded-[78px] ${feltClass} overflow-hidden flex flex-col justify-between`}
           >
-            {/* Subtle Center Watermark */}
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.06]">
               <span className="text-3xl sm:text-5xl font-black tracking-[0.2em] text-amber-200">
                 GAMERKIE
               </span>
             </div>
 
-            {/* Optional Top Status/Team Strip */}
             {topBanner && (
               <div className="relative z-20 flex justify-center pt-1 px-4">
                 {topBanner}
               </div>
             )}
 
-            {/* Top Opponent Seat */}
             {topSeat && (
               <div className="relative z-20 flex justify-center pt-1 px-2">
                 {topSeat}
               </div>
             )}
 
-            {/* Middle Row: Left Seat + Center Pot/Cards + Right Seat */}
-            <div className="relative z-10 flex-1 min-h-0 flex items-center justify-between px-1.5 sm:px-4 gap-1">
+            <div className="relative z-10 flex-1 min-h-0 flex items-center justify-between px-2 sm:px-5 gap-1">
               <div className="shrink-0 flex items-center justify-start">
                 {leftSeat}
               </div>
@@ -155,9 +145,9 @@ export default function OvalTable({
         </div>
       </div>
 
-      {/* Sleek Bottom Dock: User Cards + Action Buttons (Always visible, zero scroll!) */}
+      {/* Full-Width Bottom Hand Dock */}
       {bottomDock && (
-        <div className="shrink-0 w-full max-w-5xl mx-auto">
+        <div className="shrink-0 w-full max-w-6xl mx-auto">
           {bottomDock}
         </div>
       )}
