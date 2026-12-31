@@ -18,14 +18,13 @@ export const RANK_VALUES = {
 
 export const RUMMY_POINTS = {
   "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8,
-  "9": 9, "10": 10, J: 10, Q: 10, K: 10, A: 10,
+  "9": 9, "10": 10, J: 10, Q: 10, K: 10, A: 10, JOKER: 0,
 };
 
 export function isRedSuit(suit) {
   return suit === "hearts" || suit === "diamonds";
 }
 
-// Create Standard 52-Card Deck
 export function createDeck(deckIndex = 0) {
   const deck = [];
   for (const suit of SUITS) {
@@ -42,7 +41,20 @@ export function createDeck(deckIndex = 0) {
   return deck;
 }
 
-// Create 30-Card Deck for 3-2-5 (8 to A of all suits + 7♠ and 7♥)
+// 52 Cards + 1 Printed Joker per deck (Standard Indian Rummy 2 decks = 106 cards)
+export function createDeckWithJokers(deckIndex = 0) {
+  const deck = createDeck(deckIndex);
+  deck.push({
+    id: `joker-printed-${deckIndex}`,
+    suit: "joker",
+    rank: "JOKER",
+    value: 0,
+    color: "red",
+    isPrintedJoker: true,
+  });
+  return deck;
+}
+
 export function create325Deck() {
   const deck = [];
   const validRanks = ["8", "9", "10", "J", "Q", "K", "A"];
@@ -62,7 +74,6 @@ export function create325Deck() {
   return deck;
 }
 
-// Fisher-Yates Unbiased Shuffle
 export function shuffleDeck(cards) {
   const arr = [...cards];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -72,19 +83,18 @@ export function shuffleDeck(cards) {
   return arr;
 }
 
-// Sort hand neatly by Suit then Rank
 export function sortHandBySuit(hand) {
-  const suitOrder = { spades: 0, hearts: 1, clubs: 2, diamonds: 3 };
+  const suitOrder = { spades: 0, hearts: 1, clubs: 2, diamonds: 3, joker: 4 };
   return [...hand].sort((a, b) => {
-    if (suitOrder[a.suit] !== suitOrder[b.suit]) {
-      return suitOrder[a.suit] - suitOrder[b.suit];
+    if ((suitOrder[a.suit] ?? 5) !== (suitOrder[b.suit] ?? 5)) {
+      return (suitOrder[a.suit] ?? 5) - (suitOrder[b.suit] ?? 5);
     }
     return a.value - b.value;
   });
 }
 
 // ==========================================
-// 1. WIN PATTI / 3 CARD FLUSH EVALUATOR
+// 1. WIN PATTI / 3 CARD FLUSH (Classic, Joker & Muflis)
 // ==========================================
 export function evaluateThreeCardHand(cards) {
   if (!cards || cards.length !== 3) return { rank: 0, score: 0, label: "Invalid" };
@@ -99,7 +109,7 @@ export function evaluateThreeCardHand(cards) {
   const seqHigh = isA23 ? 13.5 : vals[0];
 
   if (isTrail) {
-    return { rank: 6, score: 600000 + vals[0] * 1000, label: "Trail (Three of a Kind)" };
+    return { rank: 6, score: 600000 + vals[0] * 1000, label: `Trail (${sorted[0].rank}s)` };
   }
   if (sameSuit && isSeq) {
     return { rank: 5, score: 500000 + seqHigh * 1000, label: "Pure Sequence" };
@@ -126,9 +136,59 @@ export function evaluateThreeCardHand(cards) {
   };
 }
 
+// Evaluates 3 cards with an active Wild Joker Rank (Win Patti Joker Mode)
+export function evaluateThreeCardWithJoker(cards, jokerRank = null) {
+  if (!jokerRank || !cards || cards.length !== 3) return evaluateThreeCardHand(cards);
+  const jokers = cards.filter((c) => c.rank === jokerRank);
+  if (jokers.length === 0) return evaluateThreeCardHand(cards);
+  if (jokers.length === 3) {
+    return { rank: 6, score: 614000, label: "Triple Joker Trail (Aces)!" };
+  }
+
+  const regulars = cards.filter((c) => c.rank !== jokerRank);
+  let best = { rank: 0, score: -1, label: "High Card" };
+
+  if (jokers.length === 1) {
+    for (const suit of SUITS) {
+      for (const rank of RANKS) {
+        const sub = { id: "sub", suit, rank, value: RANK_VALUES[rank] };
+        const ev = evaluateThreeCardHand([...regulars, sub]);
+        if (ev.score > best.score) best = ev;
+      }
+    }
+    return { ...best, label: `${best.label} (Joker)` };
+  }
+
+  // 2 Jokers + 1 regular card -> Guaranteed Trail of that card's rank!
+  const targetVal = regulars[0].value;
+  return {
+    rank: 6,
+    score: 600000 + targetVal * 1000,
+    label: `Trail (${regulars[0].rank}s • 2 Jokers)`,
+  };
+}
+
 // ==========================================
-// 2. POKER 5-TO-7 CARD HAND EVALUATOR
+// 2. POKER EVALUATOR + FIXED PRE-FLOP STRENGTH
 // ==========================================
+export function evaluatePreFlopStrength(holeCards) {
+  if (!holeCards || holeCards.length < 2) return 25;
+  const sorted = [...holeCards].sort((a, b) => b.value - a.value);
+  const v1 = sorted[0].value;
+  const v2 = sorted[1].value;
+  const isPair = holeCards.some((c, i) =>
+    holeCards.some((o, j) => i !== j && c.rank === o.rank)
+  );
+  const suited = sorted[0].suit === sorted[1].suit;
+  const gap = v1 - v2;
+
+  let score = v1 * 2.5 + v2 * 1.5;
+  if (isPair) score += 32 + v1 * 1.6;
+  if (suited) score += 8;
+  if (gap <= 2 && gap > 0) score += 7;
+  return Math.min(100, Math.round(score));
+}
+
 function evaluateFiveCards(five) {
   const sorted = [...five].sort((a, b) => b.value - a.value);
   const vals = sorted.map((c) => c.value);
@@ -169,49 +229,53 @@ function evaluateFiveCards(five) {
 
   if (isFlush && isStraight) {
     return {
+      rank: straightHigh === 14 ? 9 : 8,
       score: encode(straightHigh === 14 ? 9 : 8, [straightHigh]),
       label: straightHigh === 14 ? "Royal Flush" : "Straight Flush",
     };
   }
   if (groups[0].cnt === 4) {
-    return { score: encode(7, [groups[0].v, groups[1].v]), label: "Four of a Kind" };
+    return { rank: 7, score: encode(7, [groups[0].v, groups[1].v]), label: "Four of a Kind" };
   }
   if (groups[0].cnt === 3 && groups[1].cnt === 2) {
-    return { score: encode(6, [groups[0].v, groups[1].v]), label: "Full House" };
+    return { rank: 6, score: encode(6, [groups[0].v, groups[1].v]), label: "Full House" };
   }
   if (isFlush) {
-    return { score: encode(5, vals), label: "Flush" };
+    return { rank: 5, score: encode(5, vals), label: "Flush" };
   }
   if (isStraight) {
-    return { score: encode(4, [straightHigh]), label: "Straight" };
+    return { rank: 4, score: encode(4, [straightHigh]), label: "Straight" };
   }
   if (groups[0].cnt === 3) {
     return {
+      rank: 3,
       score: encode(3, [groups[0].v, groups[1].v, groups[2].v]),
       label: "Three of a Kind",
     };
   }
   if (groups[0].cnt === 2 && groups[1].cnt === 2) {
     return {
+      rank: 2,
       score: encode(2, [groups[0].v, groups[1].v, groups[2].v]),
       label: "Two Pair",
     };
   }
   if (groups[0].cnt === 2) {
     return {
+      rank: 1,
       score: encode(1, [groups[0].v, groups[1].v, groups[2].v, groups[3].v]),
       label: "One Pair",
     };
   }
-  return { score: encode(0, vals), label: "High Card" };
+  return { rank: 0, score: encode(0, vals), label: "High Card" };
 }
 
 export function evaluatePokerBestHand(cards) {
   if (!cards || cards.length < 5) {
     const high = cards?.length ? Math.max(...cards.map((c) => c.value)) : 0;
-    return { score: high, label: "High Card" };
+    return { rank: 0, score: high, label: "High Card" };
   }
-  let best = { score: -1, label: "High Card" };
+  let best = { rank: 0, score: -1, label: "High Card" };
   const n = cards.length;
   for (let a = 0; a < n - 4; a++) {
     for (let b = a + 1; b < n - 3; b++) {
@@ -230,7 +294,6 @@ export function evaluatePokerBestHand(cards) {
 
 // ==========================================
 // 3. TRICK-TAKING LEGAL MOVE ENGINE
-// (Call Break, Spades, 3-2-5, Dehla Pakad)
 // ==========================================
 export function getLegalTrickCards({
   hand,
@@ -286,6 +349,7 @@ export function getLegalTrickCards({
 }
 
 export function determineTrickWinner(trickCards, trumpSuit = "spades") {
+  if (!trickCards || trickCards.length === 0) return null;
   let winningPlay = trickCards[0];
   for (let i = 1; i < trickCards.length; i++) {
     const curr = trickCards[i];
@@ -301,18 +365,25 @@ export function determineTrickWinner(trickCards, trumpSuit = "spades") {
 }
 
 // ==========================================
-// 4. RUMMY MELD & DEADWOOD EVALUATOR
+// 4. RUMMY MELD EVALUATOR (Supports Wild + Printed Jokers)
 // ==========================================
+function isJokerCard(c, wildRank) {
+  return !!c.isPrintedJoker || c.suit === "joker" || (wildRank && c.rank === wildRank);
+}
+
 function isPureSequence(group) {
   if (group.length < 3) return false;
+  if (group.some((c) => c.isPrintedJoker || c.suit === "joker")) return false;
   const suit = group[0].suit;
   if (!group.every((c) => c.suit === suit)) return false;
   const vals = group.map((c) => c.value).sort((a, b) => a - b);
+
   let normal = true;
   for (let i = 1; i < vals.length; i++) {
     if (vals[i] !== vals[i - 1] + 1) normal = false;
   }
   if (normal) return true;
+
   if (vals.includes(14)) {
     const lowVals = vals.map((v) => (v === 14 ? 1 : v)).sort((a, b) => a - b);
     for (let i = 1; i < lowVals.length; i++) {
@@ -325,8 +396,8 @@ function isPureSequence(group) {
 
 function isImpureSequence(group, wildRank) {
   if (group.length < 3) return false;
-  const jokers = group.filter((c) => c.rank === wildRank);
-  const regulars = group.filter((c) => c.rank !== wildRank);
+  const jokers = group.filter((c) => isJokerCard(c, wildRank));
+  const regulars = group.filter((c) => !isJokerCard(c, wildRank));
   if (regulars.length === 0) return true;
   const suit = regulars[0].suit;
   if (!regulars.every((c) => c.suit === suit)) return false;
@@ -351,7 +422,7 @@ function isImpureSequence(group, wildRank) {
 
 function isValidSet(group, wildRank) {
   if (group.length < 3 || group.length > 4) return false;
-  const regulars = group.filter((c) => c.rank !== wildRank);
+  const regulars = group.filter((c) => !isJokerCard(c, wildRank));
   if (regulars.length === 0) return true;
   const rank = regulars[0].rank;
   if (!regulars.every((c) => c.rank === rank)) return false;
@@ -389,7 +460,7 @@ export function evaluateRummyGroups(groups, wildRank) {
       (g.type === "SET" && hasRequiredSequences);
     if (!countsAsValid) {
       g.cards.forEach((c) => {
-        if (c.rank !== wildRank) {
+        if (!isJokerCard(c, wildRank)) {
           deadwood += RUMMY_POINTS[c.rank] || 0;
         }
       });
