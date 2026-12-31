@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Clock, Eye, Users, X } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
+import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import {
@@ -15,7 +16,39 @@ import {
 } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
 
-const TARGET_SCORE = 250;
+const SPADES_MODES = [
+  {
+    id: "quick150",
+    name: "Quick 150",
+    tag: "2v2 • Target 150",
+    desc: "Fast partnership Spades to 150 points with Blind Nil & Bags.",
+    entryCoins: 200,
+    prizeCoins: 380,
+    opponents: 3,
+    target: 150,
+  },
+  {
+    id: "classic250",
+    name: "Classic 250",
+    tag: "2v2 • Target 250",
+    desc: "Standard partnership Spades! Race to 250 points with your partner.",
+    entryCoins: 300,
+    prizeCoins: 580,
+    opponents: 3,
+    target: 250,
+  },
+  {
+    id: "pro500",
+    name: "Pro 500",
+    tag: "2v2 • Target 500",
+    desc: "Full tournament Spades to 500 points with strict 10-Bag penalty.",
+    entryCoins: 500,
+    prizeCoins: 980,
+    opponents: 3,
+    target: 500,
+  },
+];
+
 const TURN_SECONDS = 20;
 
 function estimateSpadesBid(hand) {
@@ -24,7 +57,7 @@ function estimateSpadesBid(hand) {
   hand.forEach((c) => {
     if (c.value === 14) bid += 0.9;
     else if (c.value === 13) bid += 0.55;
-    else if (c.suit === "spades" && c.value >= 11) bid += 0.7;
+    else if (c.suit === "spades" && c.value >= 11) bid += 0.72;
   });
   if (spades.length >= 4) bid += 0.75;
   const rounded = Math.round(bid);
@@ -37,15 +70,18 @@ function estimateSpadesBid(hand) {
 export default function SpadesGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(SPADES_MODES[1]);
   const [players, setPlayers] = useState([]); // 0 & 2 = Your Team, 1 & 3 = Opponents
   const [round, setRound] = useState(1);
+  const [roundStarter, setRoundStarter] = useState(0);
   const [phase, setPhase] = useState("BIDDING"); // BIDDING | PLAYING | SUMMARY
-  const [cardsRevealed, setCardsRevealed] = useState(false); // For Blind Nil option
+  const [cardsRevealed, setCardsRevealed] = useState(false);
   const [userBlindNil, setUserBlindNil] = useState(false);
 
   const [hands, setHands] = useState([[], [], [], []]);
   const [bids, setBids] = useState([null, null, null, null]);
+  const [biddingIdx, setBiddingIdx] = useState(0);
   const [tricksWon, setTricksWon] = useState([0, 0, 0, 0]);
   const [teamScores, setTeamScores] = useState({
     us: 0,
@@ -61,11 +97,11 @@ export default function SpadesGame({ game }) {
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [resolving, setResolving] = useState(false);
   const [roundNote, setRoundNote] = useState("");
-  const [statusText, setStatusText] = useState("Matching 2v2 Spades table...");
+  const [statusText, setStatusText] = useState("Choose a Spades mode...");
   const [result, setResult] = useState(null);
 
-  const dealRound = useCallback((rNum, starter = 0) => {
-    const deck = shuffleDeck(createDeck(rNum * 23));
+  const dealRound = useCallback((rNum, starter, tablePlayers) => {
+    const deck = shuffleDeck(createDeck(rNum * 31));
     const dealt = [
       sortHandBySuit(deck.slice(0, 13)),
       sortHandBySuit(deck.slice(13, 26)),
@@ -73,12 +109,7 @@ export default function SpadesGame({ game }) {
       sortHandBySuit(deck.slice(39, 52)),
     ];
     setHands(dealt);
-    setBids([
-      null,
-      estimateSpadesBid(dealt[1]),
-      estimateSpadesBid(dealt[2]),
-      estimateSpadesBid(dealt[3]),
-    ]);
+    setBids([null, null, null, null]);
     setTricksWon([0, 0, 0, 0]);
     setTrickCards([]);
     setLastTrick([]);
@@ -87,18 +118,24 @@ export default function SpadesGame({ game }) {
     setCardsRevealed(false);
     setUserBlindNil(false);
     setRound(rNum);
+    setRoundStarter(starter);
+    setBiddingIdx(starter);
     setTurnIndex(starter);
     setTurnTimer(TURN_SECONDS);
     setPhase("BIDDING");
     setResolving(false);
     setRoundNote("");
-    setStatusText(`Round ${rNum}: Call Blind Nil (±200) or See Cards to Bid!`);
+    setStatusText(
+      starter === 0
+        ? `Round ${rNum}: Call Blind Nil (±200) or See Cards to Bid!`
+        : `Round ${rNum}: ${tablePlayers[starter]?.shortName} is bidding...`
+    );
     soundFX.cardDeal();
   }, []);
 
-  const handleMatched = useCallback(
-    (opps) => {
-      deductCoins(game.entryCoins);
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
       const list = [
         {
           id: "user",
@@ -108,32 +145,68 @@ export default function SpadesGame({ game }) {
           avatarColor: "from-amber-400 to-rose-600",
           isUser: true,
         },
-        opps[0],
-        { ...opps[1], isPartner: true },
-        opps[2],
+        opponents[0],
+        { ...opponents[1], isPartner: true },
+        opponents[2],
       ];
+      setActiveMode(mode);
       setPlayers(list);
       setTeamScores({ us: 0, them: 0, usBags: 0, themBags: 0 });
       setResult(null);
-      setMatching(false);
-      dealRound(1, 0);
+      setSetupOpen(false);
+      dealRound(1, 0, list);
     },
-    [deductCoins, game.entryCoins, playerName, dealRound]
+    [deductCoins, playerName, dealRound]
   );
 
-  const handlePickBid = (val, isBlindNil = false) => {
-    soundFX.chipClick();
-    setCardsRevealed(true);
-    setUserBlindNil(isBlindNil);
-    setBids((prev) => [val, prev[1], prev[2], prev[3]]);
-    setPhase("PLAYING");
-    setTurnTimer(TURN_SECONDS);
-    setStatusText(
-      turnIndex === 0
-        ? "Your turn to lead (Spades stay locked until broken)"
-        : `${players[turnIndex]?.shortName} leads the first trick...`
-    );
-  };
+  // ==========================================
+  // CLOCKWISE TURN-BY-TURN BIDDING
+  // ==========================================
+  const submitBid = useCallback(
+    (pIdx, val, isBlindNil = false) => {
+      soundFX.chipClick();
+      if (pIdx === 0) {
+        setCardsRevealed(true);
+        setUserBlindNil(isBlindNil);
+      }
+      const nextBids = bids.map((b, i) => (i === pIdx ? val : b));
+      setBids(nextBids);
+
+      if (nextBids.every((b) => b !== null)) {
+        setPhase("PLAYING");
+        setTurnIndex(roundStarter);
+        setTurnTimer(TURN_SECONDS);
+        if (roundStarter === 0) {
+          soundFX.turnAlert();
+          setStatusText("All bids locked! Your turn to lead.");
+        } else {
+          setStatusText(
+            `All bids locked! ${players[roundStarter]?.shortName} leads...`
+          );
+        }
+      } else {
+        const nextBidder = (pIdx + 1) % 4;
+        setBiddingIdx(nextBidder);
+        setTurnTimer(TURN_SECONDS);
+        if (nextBidder === 0) {
+          soundFX.turnAlert();
+          setStatusText("Your turn to bid! Blind Nil or See Cards?");
+        } else {
+          setStatusText(`${players[nextBidder]?.shortName} is bidding...`);
+        }
+      }
+    },
+    [bids, roundStarter, players]
+  );
+
+  useEffect(() => {
+    if (setupOpen || result || phase !== "BIDDING" || biddingIdx === 0) return;
+    if (bids[biddingIdx] !== null) return;
+    const t = setTimeout(() => {
+      submitBid(biddingIdx, estimateSpadesBid(hands[biddingIdx] || []));
+    }, 520);
+    return () => clearTimeout(t);
+  }, [setupOpen, result, phase, biddingIdx, bids, hands, submitBid]);
 
   const legalCards = useMemo(() => {
     if (phase !== "PLAYING" || turnIndex !== 0 || resolving) return [];
@@ -147,6 +220,11 @@ export default function SpadesGame({ game }) {
   }, [phase, turnIndex, resolving, hands, trickCards, spadesBroken]);
 
   const legalIds = useMemo(() => new Set(legalCards.map((c) => c.id)), [legalCards]);
+
+  const currentLeader = useMemo(() => {
+    if (!trickCards.length) return null;
+    return determineTrickWinner(trickCards, "spades");
+  }, [trickCards]);
 
   const playCard = useCallback((pIdx, card) => {
     soundFX.cardSnap();
@@ -166,22 +244,30 @@ export default function SpadesGame({ game }) {
     });
   }, []);
 
-  // User turn timer
+  // Clean React Turn Timer
+  const isUserClock =
+    !setupOpen &&
+    !result &&
+    !resolving &&
+    ((phase === "BIDDING" && biddingIdx === 0 && bids[0] === null) ||
+      (phase === "PLAYING" && turnIndex === 0));
+
   useEffect(() => {
-    if (matching || result || phase !== "PLAYING" || resolving || turnIndex !== 0) {
-      return;
-    }
-    const t = setInterval(() => {
-      setTurnTimer((prev) => {
-        if (prev <= 1 && legalCards.length > 0) {
-          playCard(0, legalCards[0]);
-          return TURN_SECONDS;
-        }
-        return prev - 1;
-      });
+    if (!isUserClock) return;
+    const id = setInterval(() => {
+      setTurnTimer((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
-    return () => clearInterval(t);
-  }, [matching, result, phase, resolving, turnIndex, legalCards, playCard]);
+    return () => clearInterval(id);
+  }, [isUserClock]);
+
+  useEffect(() => {
+    if (!isUserClock || turnTimer > 0) return;
+    if (phase === "BIDDING" && biddingIdx === 0) {
+      submitBid(0, estimateSpadesBid(hands[0] || []), false);
+    } else if (phase === "PLAYING" && turnIndex === 0 && legalCards.length > 0) {
+      playCard(0, legalCards[0]);
+    }
+  }, [isUserClock, turnTimer, phase, biddingIdx, turnIndex, hands, legalCards, submitBid, playCard]);
 
   const scoreTeam = (indices, bArr, wArr, prevScore, prevBags, blindNilIdx = -1) => {
     let delta = 0;
@@ -214,14 +300,12 @@ export default function SpadesGame({ game }) {
         delta -= contractBid * 10;
       }
     }
-
     return { score: prevScore + delta, delta, bags, bagPenalty };
   };
 
-  // Resolve 4-card trick
+  // Resolve 4-Card Trick & True Target-Score Match End
   useEffect(() => {
     if (!resolving || trickCards.length !== 4) return;
-
     const winnerIdx = determineTrickWinner(trickCards, "spades").playerIndex;
     setStatusText(`${players[winnerIdx]?.shortName} won the trick!`);
 
@@ -256,29 +340,29 @@ export default function SpadesGame({ game }) {
         };
         setTeamScores(updated);
         setRoundNote(
-          `Your Team: ${usRes.delta >= 0 ? "+" : ""}${usRes.delta} pts${
-            usRes.bagPenalty ? " (-100 Bag Penalty)" : ""
-          } | Opponents: ${themRes.delta >= 0 ? "+" : ""}${themRes.delta} pts`
+          `Your Team: ${usRes.delta >= 0 ? "+" : ""}${usRes.delta}${
+            usRes.bagPenalty ? " (-100 Bags)" : ""
+          } | Opponents: ${themRes.delta >= 0 ? "+" : ""}${themRes.delta}`
         );
 
-        if (
-          updated.us >= TARGET_SCORE ||
-          updated.them >= TARGET_SCORE ||
-          round >= 3
-        ) {
-          const userWon = updated.us >= updated.them;
+        const targetReached =
+          (updated.us >= activeMode.target || updated.them >= activeMode.target) &&
+          updated.us !== updated.them;
+
+        if (targetReached) {
+          const userWon = updated.us > updated.them;
           if (userWon) {
             soundFX.winFanfare();
-            recordMatch({ won: true, coinDelta: game.prizeCoins });
+            recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
           } else {
             soundFX.loseTone();
             recordMatch({ won: false, coinDelta: 0 });
           }
           setResult({
             won: userWon,
-            title: userWon ? "Spades Partnership Victory!" : "Opponents Won the Match",
-            subtitle: `Your Team: ${updated.us} pts vs Opponents: ${updated.them} pts`,
-            coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
+            title: userWon ? "Spades Partnership Victory!" : "Opponents Won",
+            subtitle: `Target ${activeMode.target} reached in ${round} round(s)!`,
+            coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
             scoreboard: [
               {
                 name: `${playerName} & ${players[2]?.shortName}`,
@@ -305,7 +389,7 @@ export default function SpadesGame({ game }) {
           setStatusText(`${players[winnerIdx]?.shortName}'s turn...`);
         }
       }
-    }, 800);
+    }, 780);
 
     return () => clearTimeout(timer);
   }, [
@@ -317,16 +401,15 @@ export default function SpadesGame({ game }) {
     bids,
     teamScores,
     userBlindNil,
+    activeMode,
     round,
-    game.entryCoins,
-    game.prizeCoins,
     playerName,
     recordMatch,
   ]);
 
-  // Partner & Opponents tactical turns
+  // Partner & Opponents Play Loop
   useEffect(() => {
-    if (matching || result || phase !== "PLAYING" || resolving || turnIndex === 0) {
+    if (setupOpen || result || phase !== "PLAYING" || resolving || turnIndex === 0) {
       return;
     }
 
@@ -363,253 +446,253 @@ export default function SpadesGame({ game }) {
         }
       }
       playCard(turnIndex, chosen);
-    }, 660);
+    }, 640);
 
     return () => clearTimeout(timer);
-  }, [matching, result, phase, resolving, turnIndex, hands, trickCards, spadesBroken, bids, playCard]);
+  }, [setupOpen, result, phase, resolving, turnIndex, hands, trickCards, spadesBroken, bids, playCard]);
 
   const cardFor = (idx) => trickCards.find((t) => t.playerIndex === idx)?.card;
+
+  const renderSeat = (p, idx, align, isPartner = false) =>
+    p ? (
+      <PlayerSeatBadge
+        player={p}
+        align={align}
+        active={
+          (phase === "BIDDING" && biddingIdx === idx) ||
+          (phase === "PLAYING" && turnIndex === idx && !resolving)
+        }
+        subtitle={`Won ${tricksWon[idx]}/${
+          bids[idx] === null ? "-" : bids[idx] === 0 ? "Nil" : bids[idx]
+        }`}
+        badgeText={isPartner ? "PARTNER" : "RIVAL"}
+        badgeTone={isPartner ? "emerald" : "rose"}
+      />
+    ) : null;
 
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`R${round} • Target ${TARGET_SCORE}`}
+      roundLabel={`R${round} • Target ${activeMode.target}`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
       headerExtra={
         lastTrick.length === 4 ? (
           <button
             onClick={() => setShowLastTrick((v) => !v)}
-            className="hidden sm:inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-1.5 text-[10px] font-bold text-amber-300"
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 text-[9px] font-bold text-amber-300"
           >
-            <Eye className="h-3.5 w-3.5" />
-            Last Hand
+            <Eye className="h-3 w-3" />
+            <span className="hidden sm:inline">Last Hand</span>
           </button>
         ) : null
       }
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={3}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={SPADES_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      <div className="relative flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2.5 sm:p-4 gap-3">
-        {/* Last Trick Quick Popup */}
-        {showLastTrick && lastTrick.length === 4 && (
-          <div className="absolute top-3 right-3 z-30 rounded-2xl bg-black/90 border border-amber-400/60 p-3 shadow-2xl animate-deal">
-            <div className="flex items-center justify-between gap-4 mb-2">
-              <span className="text-[11px] font-black text-amber-300">Previous Trick</span>
-              <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              {lastTrick.map((t, i) => (
-                <div key={i} className="flex flex-col items-center gap-1">
-                  <PlayingCard card={t.card} size="xs" />
-                  <span className="text-[9px] text-slate-300">
-                    {players[t.playerIndex]?.shortName?.slice(0, 6)}
-                  </span>
-                </div>
-              ))}
-            </div>
+      {showLastTrick && lastTrick.length === 4 && (
+        <div className="fixed top-11 right-3 z-40 rounded-xl bg-black/95 border border-amber-400/60 p-2.5 shadow-2xl animate-deal">
+          <div className="flex items-center justify-between gap-4 mb-1.5">
+            <span className="text-[10px] font-black text-amber-300">Previous Trick</span>
+            <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-        )}
-
-        {/* Team Score Strip */}
-        <div className="grid grid-cols-2 gap-2 text-xs">
-          <div className="rounded-2xl bg-emerald-950/80 border border-emerald-400/40 px-3 py-2 flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <Users className="h-4 w-4 text-emerald-400 shrink-0" />
-              <div className="min-w-0">
-                <p className="truncate font-black text-emerald-300">
-                  You + {players[2]?.shortName || "Partner"}
-                </p>
-                <p className="text-[10px] text-slate-300">
-                  Won {tricksWon[0] + tricksWon[2]}/{(bids[0] ?? 0) + (bids[2] ?? 0)} • Bags: {teamScores.usBags}/10
-                </p>
+          <div className="flex items-center gap-1.5">
+            {lastTrick.map((t, i) => (
+              <div key={i} className="flex flex-col items-center gap-0.5">
+                <PlayingCard card={t.card} size="xs" />
+                <span className="text-[8px] text-slate-300">
+                  {players[t.playerIndex]?.shortName?.slice(0, 6)}
+                </span>
               </div>
-            </div>
-            <span className="text-base font-mono font-black text-white">{teamScores.us}</span>
-          </div>
-
-          <div className="rounded-2xl bg-rose-950/80 border border-rose-400/40 px-3 py-2 flex items-center justify-between">
-            <div className="min-w-0">
-              <p className="truncate font-black text-rose-300">
-                {players[1]?.shortName || "Opp 1"} &amp; {players[3]?.shortName || "Opp 2"}
-              </p>
-              <p className="text-[10px] text-slate-300">
-                Won {tricksWon[1] + tricksWon[3]}/{(bids[1] ?? 0) + (bids[3] ?? 0)} • Bags: {teamScores.themBags}/10
-              </p>
-            </div>
-            <span className="text-base font-mono font-black text-white">{teamScores.them}</span>
+            ))}
           </div>
         </div>
+      )}
 
-        {/* Center Arena */}
-        <div className="flex-1 flex items-center justify-center min-h-[200px]">
-          {phase === "BIDDING" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/85 border-2 border-amber-400/60 p-4 text-center animate-deal">
-              <h2 className="text-sm sm:text-base font-black text-amber-300">
-                Spades Contract Bid — Round {round}
-              </h2>
-              <p className="text-xs text-slate-300 mt-1">
-                Partner {players[2]?.shortName} bid{" "}
-                <strong className="text-emerald-300">
-                  {bids[2] === 0 ? "NIL (0)" : bids[2]}
-                </strong>
-                .
-              </p>
-
-              {!cardsRevealed ? (
-                <div className="mt-4 grid grid-cols-2 gap-2.5">
-                  <button
-                    onClick={() => handlePickBid(0, true)}
-                    className="rounded-xl gk-btn-gold py-3 text-xs sm:text-sm font-black"
-                  >
-                    BLIND NIL (±200)
-                  </button>
-                  <button
-                    onClick={() => {
-                      soundFX.cardDeal();
-                      setCardsRevealed(true);
-                      setStatusText("Cards Revealed! Pick your contract bid (Nil to 8).");
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl gk-btn-primary py-3 text-xs sm:text-sm font-black text-white"
-                  >
-                    <Eye className="h-4 w-4" />
-                    See Cards &amp; Bid
-                  </button>
-                </div>
-              ) : (
-                <div className="mt-3 grid grid-cols-5 gap-2">
-                  <button
-                    onClick={() => handlePickBid(0, false)}
-                    className="rounded-xl gk-btn-gold py-2 text-xs font-black"
-                  >
-                    NIL (0)
-                  </button>
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((b) => (
+      <OvalTable
+        feltTheme="green"
+        topBanner={
+          <div className="flex items-center gap-2 text-[10px] font-black">
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-950/85 border border-emerald-400/45 px-2.5 py-0.5 text-emerald-300">
+              <Users className="h-3 w-3" /> Us: {teamScores.us}/{activeMode.target} (B:{teamScores.usBags})
+            </span>
+            <span className="rounded-full bg-rose-950/85 border border-rose-400/45 px-2.5 py-0.5 text-rose-300">
+              Them: {teamScores.them}/{activeMode.target} (B:{teamScores.themBags})
+            </span>
+          </div>
+        }
+        topSeat={renderSeat(players[2], 2, "center", true)}
+        leftSeat={renderSeat(players[1], 1, "left", false)}
+        rightSeat={renderSeat(players[3], 3, "right", false)}
+        center={
+          phase === "BIDDING" ? (
+            biddingIdx === 0 && bids[0] === null ? (
+              <div className="w-full max-w-xs sm:max-w-sm rounded-2xl bg-black/88 border border-amber-400/70 p-2.5 text-center animate-deal">
+                <p className="text-[11px] font-black text-amber-300">
+                  Spades Bid — Round {round}
+                </p>
+                {!cardsRevealed ? (
+                  <div className="mt-2 grid grid-cols-2 gap-2">
                     <button
-                      key={b}
-                      onClick={() => handlePickBid(b, false)}
-                      className="rounded-xl gk-btn-primary py-2 text-sm font-black text-white"
+                      onClick={() => submitBid(0, 0, true)}
+                      className="rounded-lg gk-btn-gold py-2 text-[11px] font-black"
                     >
-                      {b}
+                      BLIND NIL (±200)
                     </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <button
+                      onClick={() => {
+                        soundFX.cardDeal();
+                        setCardsRevealed(true);
+                      }}
+                      className="inline-flex items-center justify-center gap-1 rounded-lg gk-btn-primary py-2 text-[11px] font-black text-white"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> See Cards
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-2 grid grid-cols-5 gap-1">
+                    <button
+                      onClick={() => submitBid(0, 0, false)}
+                      className="rounded-lg gk-btn-gold py-1.5 text-[10px] font-black"
+                    >
+                      NIL
+                    </button>
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((b) => (
+                      <button
+                        key={b}
+                        onClick={() => submitBid(0, b, false)}
+                        className="rounded-lg gk-btn-primary py-1.5 text-xs font-black text-white"
+                      >
+                        {b}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-full bg-black/75 border border-amber-400/50 px-4 py-1.5 text-xs font-bold text-amber-200 animate-pulse">
+                {players[biddingIdx]?.shortName} is bidding...
+              </div>
+            )
           ) : phase === "SUMMARY" ? (
-            <div className="w-full max-w-md rounded-2xl bg-black/85 border-2 border-amber-400/60 p-5 text-center animate-deal">
-              <h2 className="text-lg font-black text-amber-300">Round {round} Complete</h2>
-              <p className="mt-2 text-xs text-emerald-200 font-semibold">{roundNote}</p>
-              <p className="mt-2 text-sm text-white">
-                Your Team: <strong>{teamScores.us}</strong> | Opponents:{" "}
-                <strong>{teamScores.them}</strong>
+            <div className="rounded-2xl bg-black/88 border border-amber-400/60 px-4 py-3 text-center animate-deal max-w-sm">
+              <p className="text-xs sm:text-sm font-black text-amber-300">
+                Round {round} Complete
               </p>
+              <p className="mt-1 text-[10px] sm:text-xs text-emerald-200">{roundNote}</p>
               <button
-                onClick={() => dealRound(round + 1, round % 4)}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl gk-btn-primary px-6 py-2.5 text-sm font-black text-white"
+                onClick={() => dealRound(round + 1, round % 4, players)}
+                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-4 py-1.5 text-xs font-black text-white"
               >
-                Start Round {round + 1} <ArrowRight className="h-4 w-4" />
+                Round {round + 1} <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-2 w-72 h-52">
-              <div className="col-start-2 row-start-1 flex flex-col items-center gap-1">
-                <span className="text-[10px] font-bold text-emerald-300">
-                  {players[2]?.shortName} ({tricksWon[2]}/{bids[2] === 0 ? "Nil" : bids[2]})
-                </span>
-                {cardFor(2) && <PlayingCard card={cardFor(2)} size="sm" animate="animate-play" />}
+            <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-1 w-44 sm:w-56">
+              <div className="col-start-2 row-start-1 min-h-[44px] flex items-center">
+                {cardFor(2) && (
+                  <PlayingCard
+                    card={cardFor(2)}
+                    size="sm"
+                    highlight={currentLeader?.playerIndex === 2}
+                    animate="animate-play"
+                  />
+                )}
               </div>
-              <div className="col-start-1 row-start-2 flex flex-col items-center gap-1">
-                <span className="text-[10px] font-bold text-rose-300">
-                  {players[1]?.shortName} ({tricksWon[1]}/{bids[1] === 0 ? "Nil" : bids[1]})
-                </span>
-                {cardFor(1) && <PlayingCard card={cardFor(1)} size="sm" animate="animate-play" />}
+              <div className="col-start-1 row-start-2 min-h-[44px] flex items-center">
+                {cardFor(1) && (
+                  <PlayingCard
+                    card={cardFor(1)}
+                    size="sm"
+                    highlight={currentLeader?.playerIndex === 1}
+                    animate="animate-play"
+                  />
+                )}
               </div>
-              <div className="col-start-2 row-start-2 text-center">
-                <span className="text-2xl text-white/25 block leading-none">♠</span>
-                <span className="text-[9px] text-amber-300/80 font-bold">
-                  {spadesBroken ? "Spades Broken" : "Spades Locked"}
+              <div className="col-start-2 row-start-2 text-center leading-tight">
+                <span className="text-xl text-white/25 block leading-none">♠</span>
+                <span className="text-[7px] text-amber-300/80 font-bold">
+                  {spadesBroken ? "BROKEN" : "LOCKED"}
                 </span>
               </div>
-              <div className="col-start-3 row-start-2 flex flex-col items-center gap-1">
-                <span className="text-[10px] font-bold text-rose-300">
-                  {players[3]?.shortName} ({tricksWon[3]}/{bids[3] === 0 ? "Nil" : bids[3]})
-                </span>
-                {cardFor(3) && <PlayingCard card={cardFor(3)} size="sm" animate="animate-play" />}
+              <div className="col-start-3 row-start-2 min-h-[44px] flex items-center">
+                {cardFor(3) && (
+                  <PlayingCard
+                    card={cardFor(3)}
+                    size="sm"
+                    highlight={currentLeader?.playerIndex === 3}
+                    animate="animate-play"
+                  />
+                )}
               </div>
-              <div className="col-start-2 row-start-3">
-                {cardFor(0) && <PlayingCard card={cardFor(0)} size="sm" animate="animate-play" />}
+              <div className="col-start-2 row-start-3 min-h-[44px] flex items-center">
+                {cardFor(0) && (
+                  <PlayingCard
+                    card={cardFor(0)}
+                    size="sm"
+                    highlight={currentLeader?.playerIndex === 0}
+                    animate="animate-play"
+                  />
+                )}
               </div>
             </div>
-          )}
-        </div>
-
-        {/* User Strip + Hand */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between rounded-xl bg-black/50 border border-white/10 px-3 py-1.5 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-black text-white">{playerName}</span>
-              {userBlindNil && (
-                <span className="rounded bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-black">
-                  BLIND NIL
-                </span>
-              )}
-              {phase === "PLAYING" && turnIndex === 0 && !resolving && (
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-black ${
-                    turnTimer <= 6
-                      ? "bg-rose-600 text-white animate-pulse"
-                      : "bg-amber-400/20 text-amber-300"
-                  }`}
-                >
-                  <Clock className="h-3 w-3" /> {turnTimer}s
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              {lastTrick.length === 4 && (
-                <button
-                  onClick={() => setShowLastTrick((v) => !v)}
-                  className="sm:hidden text-[10px] font-bold text-sky-300 underline"
-                >
-                  Last Hand
-                </button>
-              )}
+          )
+        }
+        bottomDock={
+          <div className="rounded-2xl bg-black/65 border border-white/10 px-2 py-1 flex flex-col">
+            <div className="flex items-center justify-between text-[10px] sm:text-xs px-1">
+              <div className="flex items-center gap-2">
+                <span className="font-black text-white">{playerName}</span>
+                {userBlindNil && (
+                  <span className="rounded bg-amber-400 text-slate-950 px-1 text-[8px] font-black">
+                    BLIND NIL
+                  </span>
+                )}
+                {isUserClock && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-mono font-black ${
+                      turnTimer <= 6
+                        ? "bg-rose-600 text-white animate-pulse"
+                        : "bg-amber-400/20 text-amber-300"
+                    }`}
+                  >
+                    <Clock className="h-2.5 w-2.5" /> {turnTimer}s
+                  </span>
+                )}
+              </div>
               <span className="text-amber-300 font-bold">
-                Your Bid: {bids[0] === null ? "-" : bids[0] === 0 ? "NIL" : bids[0]} (Won {tricksWon[0]})
+                Won {tricksWon[0]}/{bids[0] === null ? "-" : bids[0] === 0 ? "Nil" : bids[0]}
               </span>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-center justify-center -space-x-4 sm:-space-x-5 pt-1 pb-1 min-h-[92px]">
-            {hands[0].map((card) => {
-              const valid = phase === "PLAYING" && legalIds.has(card.id);
-              return (
-                <PlayingCard
-                  key={card.id}
-                  card={card}
-                  faceDown={phase === "BIDDING" && !cardsRevealed}
-                  size="md"
-                  playable={valid}
-                  dimmed={phase === "PLAYING" && turnIndex === 0 && !valid}
-                  onClick={() => valid && playCard(0, card)}
-                />
-              );
-            })}
+            <div className="gk-hand-row">
+              {hands[0].map((card) => {
+                const valid = phase === "PLAYING" && legalIds.has(card.id);
+                return (
+                  <PlayingCard
+                    key={card.id}
+                    card={card}
+                    faceDown={phase === "BIDDING" && !cardsRevealed}
+                    size="md"
+                    playable={valid}
+                    dimmed={phase === "PLAYING" && turnIndex === 0 && !valid}
+                    onClick={() => valid && playCard(0, card)}
+                  />
+                );
+              })}
+            </div>
           </div>
-        </div>
-      </div>
+        }
+      />
     </GameShell>
   );
 }
