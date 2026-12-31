@@ -2,55 +2,102 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Clock,
   Flag,
   Flame,
   Lightbulb,
   RotateCcw,
-  Sparkles,
+  Target,
   Wand2,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
-import MatchmakingModal from "@/components/MatchmakingModal";
+import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
 import { useWallet } from "@/context/WalletContext";
 import { createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
+
+const TRIPEAKS_MODES = [
+  {
+    id: "duel230",
+    name: "Timed Duel",
+    tag: "1v1 • 2:30",
+    desc: "Race a live rival across 3 card peaks! 5x Streak awards a free Wild.",
+    entryCoins: 200,
+    prizeCoins: 380,
+    opponents: 1,
+    seconds: 150,
+    startWilds: 1,
+    soloTarget: 0,
+  },
+  {
+    id: "blitz90",
+    name: "Peak Blitz",
+    tag: "1v1 • 1:30",
+    desc: "Fast 90-second peak sprint with 2 starting Wild cards & bigger prize!",
+    entryCoins: 300,
+    prizeCoins: 580,
+    opponents: 1,
+    seconds: 90,
+    startWilds: 2,
+    soloTarget: 0,
+  },
+  {
+    id: "solo",
+    name: "Solo Master",
+    tag: "Target 3500",
+    desc: "Solo challenge! Sweep all 3 peaks or score 3,500+ points before time runs out.",
+    entryCoins: 150,
+    prizeCoins: 340,
+    opponents: 0,
+    seconds: 180,
+    startWilds: 2,
+    soloTarget: 3500,
+  },
+];
 
 const SOL_VAL = {
   A: 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8,
   "9": 9, "10": 10, J: 11, Q: 12, K: 13,
 };
 
+// Exact 28-Card TriPeaks Topology on a 10-column normalized grid (fits 360px phones cleanly!)
 const PYRAMID_NODES = [
-  { id: 0, row: 0, col: 4, covers: [3, 4], isPeak: true },
-  { id: 1, row: 0, col: 10, covers: [5, 6], isPeak: true },
-  { id: 2, row: 0, col: 16, covers: [7, 8], isPeak: true },
-  { id: 3, row: 1, col: 3, covers: [9, 10] },
-  { id: 4, row: 1, col: 5, covers: [10, 11] },
-  { id: 5, row: 1, col: 9, covers: [12, 13] },
-  { id: 6, row: 1, col: 11, covers: [13, 14] },
-  { id: 7, row: 1, col: 15, covers: [15, 16] },
-  { id: 8, row: 1, col: 17, covers: [16, 17] },
-  { id: 9, row: 2, col: 2, covers: [18, 19] },
-  { id: 10, row: 2, col: 4, covers: [19, 20] },
-  { id: 11, row: 2, col: 6, covers: [20, 21] },
-  { id: 12, row: 2, col: 8, covers: [21, 22] },
-  { id: 13, row: 2, col: 10, covers: [22, 23] },
-  { id: 14, row: 2, col: 12, covers: [23, 24] },
-  { id: 15, row: 2, col: 14, covers: [24, 25] },
-  { id: 16, row: 2, col: 16, covers: [25, 26] },
-  { id: 17, row: 2, col: 18, covers: [26, 27] },
-  { id: 18, row: 3, col: 1, covers: [] },
-  { id: 19, row: 3, col: 3, covers: [] },
-  { id: 20, row: 3, col: 5, covers: [] },
-  { id: 21, row: 3, col: 7, covers: [] },
-  { id: 22, row: 3, col: 9, covers: [] },
-  { id: 23, row: 3, col: 11, covers: [] },
-  { id: 24, row: 3, col: 13, covers: [] },
-  { id: 25, row: 3, col: 15, covers: [] },
-  { id: 26, row: 3, col: 17, covers: [] },
-  { id: 27, row: 3, col: 19, covers: [] },
+  // Row 0: 3 Peak Caps
+  { id: 0, row: 0, xPct: 15, covers: [3, 4], isPeak: true },
+  { id: 1, row: 0, xPct: 50, covers: [5, 6], isPeak: true },
+  { id: 2, row: 0, xPct: 85, covers: [7, 8], isPeak: true },
+  // Row 1: 6 Cards
+  { id: 3, row: 1, xPct: 10, covers: [9, 10] },
+  { id: 4, row: 1, xPct: 20, covers: [10, 11] },
+  { id: 5, row: 1, xPct: 45, covers: [12, 13] },
+  { id: 6, row: 1, xPct: 55, covers: [13, 14] },
+  { id: 7, row: 1, xPct: 80, covers: [15, 16] },
+  { id: 8, row: 1, xPct: 90, covers: [16, 17] },
+  // Row 2: 9 Cards
+  { id: 9, row: 2, xPct: 5, covers: [18, 19] },
+  { id: 10, row: 2, xPct: 15, covers: [19, 20] },
+  { id: 11, row: 2, xPct: 25, covers: [20, 21] },
+  { id: 12, row: 2, xPct: 40, covers: [21, 22] },
+  { id: 13, row: 2, xPct: 50, covers: [22, 23] },
+  { id: 14, row: 2, xPct: 60, covers: [23, 24] },
+  { id: 15, row: 2, xPct: 75, covers: [24, 25] },
+  { id: 16, row: 2, xPct: 85, covers: [25, 26] },
+  { id: 17, row: 2, xPct: 95, covers: [26, 27] },
+  // Row 3: 10 Base Cards
+  { id: 18, row: 3, xPct: 5, covers: [] },
+  { id: 19, row: 3, xPct: 15, covers: [] },
+  { id: 20, row: 3, xPct: 25, covers: [] },
+  { id: 21, row: 3, xPct: 35, covers: [] },
+  { id: 22, row: 3, xPct: 45, covers: [] },
+  { id: 23, row: 3, xPct: 55, covers: [] },
+  { id: 24, row: 3, xPct: 65, covers: [] },
+  { id: 25, row: 3, xPct: 75, covers: [] },
+  { id: 26, row: 3, xPct: 85, covers: [] },
+  { id: 27, row: 3, xPct: 95, covers: [] },
 ];
+
+const ROW_TOP_PCT = [2, 23, 44, 65];
 
 function isAdjacentRank(cardA, cardB) {
   if (!cardA || !cardB) return false;
@@ -61,51 +108,50 @@ function isAdjacentRank(cardA, cardB) {
 export default function TriPeaksSolitaireGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
-  const [matching, setMatching] = useState(true);
+  const [setupOpen, setSetupOpen] = useState(true);
+  const [activeMode, setActiveMode] = useState(TRIPEAKS_MODES[0]);
   const [rival, setRival] = useState(null);
+
   const [pyramid, setPyramid] = useState([]);
   const [stock, setStock] = useState([]);
   const [wasteCard, setWasteCard] = useState(null);
   const [wildActive, setWildActive] = useState(false);
   const [wildsLeft, setWildsLeft] = useState(1);
   const [undoStack, setUndoStack] = useState([]);
-  const [undosLeft, setUndosLeft] = useState(2);
+  const [undosLeft, setUndosLeft] = useState(3);
   const [hintNodeId, setHintNodeId] = useState(null);
+
   const [score, setScore] = useState(0);
   const [rivalScore, setRivalScore] = useState(0);
   const [streak, setStreak] = useState(0);
-  const [statusText, setStatusText] = useState("Matching TriPeaks opponent...");
+  const [timeLeft, setTimeLeft] = useState(150);
+  const [statusText, setStatusText] = useState("Choose a TriPeaks mode...");
   const [result, setResult] = useState(null);
 
-  const startDeal = useCallback(
-    (opp) => {
-      deductCoins(game.entryCoins);
+  const handleStartMatch = useCallback(
+    ({ mode, opponents }) => {
+      deductCoins(mode.entryCoins);
       const deck = shuffleDeck(createDeck(Date.now()));
-      setRival(opp);
+      setActiveMode(mode);
+      setRival(opponents[0] || null);
       setPyramid(deck.slice(0, 28));
       setWasteCard(deck[28]);
       setStock(deck.slice(29));
       setWildActive(false);
-      setWildsLeft(1);
+      setWildsLeft(mode.startWilds);
       setUndoStack([]);
-      setUndosLeft(2);
+      setUndosLeft(3);
       setHintNodeId(null);
       setScore(0);
       setRivalScore(0);
       setStreak(0);
+      setTimeLeft(mode.seconds);
       setResult(null);
-      setStatusText("Pick uncovered cards ±1 rank from Active Card! Hit 5x Streak for a free Wild!");
+      setSetupOpen(false);
+      setStatusText("Tap uncovered cards ±1 rank from Active Card! 5x Streak = Free Wild!");
       soundFX.cardDeal();
     },
-    [deductCoins, game.entryCoins]
-  );
-
-  const handleMatched = useCallback(
-    (opps) => {
-      setMatching(false);
-      startDeal(opps[0]);
-    },
-    [startDeal]
+    [deductCoins]
   );
 
   const isNodeUncovered = useCallback(
@@ -122,44 +168,76 @@ export default function TriPeaksSolitaireGame({ game }) {
     [pyramid]
   );
 
-  useEffect(() => {
-    if (matching || result) return;
-    const interval = setInterval(() => {
-      if (Math.random() < 0.34) {
-        setRivalScore((rs) => rs + (Math.random() > 0.65 ? 240 : 115));
-      }
-    }, 1800);
-    return () => clearInterval(interval);
-  }, [matching, result]);
-
   const finishMatch = useCallback(
-    (finalScore, finalRival, reason) => {
+    (finalScore, finalRival, reason, clearedAll = false) => {
       if (result) return;
-      const userWon = finalScore >= finalRival;
+      const isSolo = activeMode.opponents === 0;
+      const userWon = isSolo
+        ? clearedAll || finalScore >= activeMode.soloTarget
+        : finalScore >= finalRival;
+
       if (userWon) {
         soundFX.winFanfare();
-        recordMatch({ won: true, coinDelta: game.prizeCoins });
+        recordMatch({ won: true, coinDelta: activeMode.prizeCoins });
       } else {
         soundFX.loseTone();
         recordMatch({ won: false, coinDelta: 0 });
       }
+
       setResult({
         won: userWon,
-        title: userWon ? "TriPeaks Champion!" : `${rival?.shortName} Scored Higher`,
-        subtitle: `${reason} • ${finalScore} pts vs ${finalRival} pts`,
-        coinDelta: userWon ? game.prizeCoins : -game.entryCoins,
-        scoreboard: [
-          { name: playerName, score: `${finalScore} pts`, isUser: true },
-          { name: rival?.name || "Challenger", score: `${finalRival} pts` },
-        ].sort((a, b) => parseInt(b.score, 10) - parseInt(a.score, 10)),
+        title: userWon
+          ? isSolo
+            ? "TriPeaks Mastered!"
+            : "TriPeaks Champion!"
+          : isSolo
+          ? "Target Missed"
+          : `${rival?.shortName} Scored Higher`,
+        subtitle: isSolo
+          ? `${reason} • Score: ${finalScore} / Goal ${activeMode.soloTarget}`
+          : `${reason} • ${finalScore} pts vs ${finalRival} pts`,
+        coinDelta: userWon ? activeMode.prizeCoins : -activeMode.entryCoins,
+        scoreboard: isSolo
+          ? [
+              { name: playerName, score: `${finalScore} pts`, isUser: true },
+              { name: "Solo Target", score: `${activeMode.soloTarget} pts` },
+            ]
+          : [
+              { name: playerName, score: `${finalScore} pts`, isUser: true },
+              { name: rival?.name || "Challenger", score: `${finalRival} pts` },
+            ].sort((a, b) => parseInt(b.score, 10) - parseInt(a.score, 10)),
       });
     },
-    [result, rival, game.entryCoins, game.prizeCoins, playerName, recordMatch]
+    [result, activeMode, rival, playerName, recordMatch]
   );
+
+  // Clean Decoupled Countdown + Fair Rival Pacing (Capped realistically)
+  useEffect(() => {
+    if (setupOpen || result) return;
+    const interval = setInterval(() => {
+      setTimeLeft((t) => (t > 0 ? t - 1 : 0));
+      if (activeMode.opponents > 0) {
+        setRivalScore((rs) => {
+          if (rs >= 6200) return rs;
+          const r = Math.random();
+          if (r < 0.13) return rs + 220;
+          if (r < 0.3) return rs + 85;
+          return rs;
+        });
+      }
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [setupOpen, result, activeMode.opponents]);
+
+  useEffect(() => {
+    if (!setupOpen && !result && timeLeft === 0) {
+      finishMatch(score, rivalScore, "Time's Up!");
+    }
+  }, [timeLeft, setupOpen, result, score, rivalScore, finishMatch]);
 
   const saveUndoSnapshot = () => {
     setUndoStack((prev) => [
-      ...prev.slice(-4),
+      ...prev.slice(-5),
       {
         pyramid: [...pyramid],
         stock: [...stock],
@@ -167,6 +245,7 @@ export default function TriPeaksSolitaireGame({ game }) {
         score,
         streak,
         wildsLeft,
+        wildActive,
       },
     ]);
   };
@@ -180,7 +259,7 @@ export default function TriPeaksSolitaireGame({ game }) {
     setScore(prev.score);
     setStreak(prev.streak);
     setWildsLeft(prev.wildsLeft);
-    setWildActive(false);
+    setWildActive(prev.wildActive);
     setHintNodeId(null);
     setUndoStack((s) => s.slice(0, -1));
     setUndosLeft((u) => u - 1);
@@ -191,18 +270,21 @@ export default function TriPeaksSolitaireGame({ game }) {
   const handleHint = () => {
     if (result) return;
     soundFX.chipClick();
-    // Prefer upper rows / peaks first among matchable uncovered cards
     for (let i = 0; i < pyramid.length; i++) {
-      if (pyramid[i] && isNodeUncovered(i) && (wildActive || isAdjacentRank(pyramid[i], wasteCard))) {
+      if (
+        pyramid[i] &&
+        isNodeUncovered(i) &&
+        (wildActive || isAdjacentRank(pyramid[i], wasteCard))
+      ) {
         setHintNodeId(i);
-        setStatusText(`Hint: Tap ${pyramid[i].rank} on the highlighted peak!`);
+        setStatusText(`Hint: Tap ${pyramid[i].rank} highlighted on the peak!`);
         return;
       }
     }
     setHintNodeId(null);
-    if (stock.length > 0) setStatusText("Hint: No peak matches — draw a new card from Stock!");
-    else if (wildsLeft > 0) setStatusText("Hint: Activate your Wild Card to break through!");
-    else setStatusText("No moves left — tap Finish Match to submit your score!");
+    if (stock.length > 0) setStatusText("Hint: No peak matches — draw from Stock!");
+    else if (wildsLeft > 0) setStatusText("Hint: Activate your Wild Card!");
+    else setStatusText("No moves left — tap Submit!");
   };
 
   const handlePyramidCardClick = (idx) => {
@@ -228,13 +310,13 @@ export default function TriPeaksSolitaireGame({ game }) {
       gained += 500;
       soundFX.winFanfare();
       setStatusText(
-        `PEAK CLEARED! +500 Bonus • Streak ${nextStreak}x${earnedWild ? " (+1 FREE WILD!)" : ""}`
+        `PEAK CLEARED! +500 • Streak ${nextStreak}x${earnedWild ? " (+1 WILD!)" : ""}`
       );
     } else {
       soundFX.cardSnap();
       setStatusText(
-        `Cleared ${card.rank}! +${gained} pts (Streak ${nextStreak}x)${
-          earnedWild ? " • +1 FREE WILD UNLOCKED!" : ""
+        `Cleared ${card.rank}! +${gained} (${nextStreak}x)${
+          earnedWild ? " • +1 FREE WILD!" : ""
         }`
       );
     }
@@ -248,11 +330,12 @@ export default function TriPeaksSolitaireGame({ game }) {
     if (wildActive) setWildActive(false);
 
     if (nextPyr.filter(Boolean).length === 0) {
-      const stockBonus = stock.length * 150 + 1000;
+      const stockBonus = stock.length * 150 + timeLeft * 8 + 800;
       finishMatch(
         nextScore + stockBonus,
         rivalScore,
-        `All 3 Peaks Swept! (+${stockBonus} Sweep & Stock Bonus)`
+        `All 3 Peaks Swept! (+${stockBonus} Sweep Bonus)`,
+        true
       );
     }
   };
@@ -273,6 +356,7 @@ export default function TriPeaksSolitaireGame({ game }) {
 
   const handleActivateWild = () => {
     if (result || wildsLeft <= 0 || wildActive) return;
+    saveUndoSnapshot();
     soundFX.chipClick();
     setWildsLeft((w) => w - 1);
     setWildActive(true);
@@ -287,162 +371,165 @@ export default function TriPeaksSolitaireGame({ game }) {
     );
   }, [stock.length, wildsLeft, wildActive, pyramid, isNodeUncovered, wasteCard]);
 
+  const mins = Math.floor(timeLeft / 60);
+  const secs = String(timeLeft % 60).padStart(2, "0");
+
   return (
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`Left: ${remainingPyramidCount}/28`}
+      roundLabel={`${mins}:${secs} • Left ${remainingPyramidCount}/28`}
       result={result}
-      onPlayAgain={() => setMatching(true)}
+      onPlayAgain={() => setSetupOpen(true)}
     >
-      {matching && (
-        <MatchmakingModal
+      {setupOpen && (
+        <GameSetupModal
           game={game}
-          opponentCount={1}
-          playerName={playerName}
-          onMatched={handleMatched}
-          onCancel={() => window.history.back()}
+          modes={TRIPEAKS_MODES}
+          onStartMatch={handleStartMatch}
         />
       )}
 
-      <div className="flex-1 flex flex-col justify-between rounded-3xl gk-felt-table p-2 sm:p-4 gap-3">
-        {/* Top Live Race HUD */}
-        <div className="grid grid-cols-3 gap-2 text-xs">
-          <div className="rounded-2xl bg-black/50 border border-amber-400/40 px-2.5 py-1.5 text-center">
-            <p className="text-[10px] font-bold text-amber-300 truncate">{playerName}</p>
-            <p className="text-base sm:text-lg font-mono font-black text-white">{score}</p>
-          </div>
-          <div className="rounded-2xl bg-black/50 border border-white/15 px-2.5 py-1.5 flex flex-col items-center justify-center">
-            <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-black text-amber-300">
-              <Flame className="h-3.5 w-3.5 text-rose-400" /> Streak {streak}x
-            </span>
-            <span className="text-[10px] text-emerald-300">
-              Peaks Left: {remainingPyramidCount}
+      <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-table p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
+        {/* Compact Top Live Race Strip */}
+        <div className="shrink-0 grid grid-cols-3 gap-1.5 text-[10px] sm:text-xs">
+          <div className="rounded-xl bg-black/55 border border-amber-400/40 px-2 py-1 flex items-center justify-between">
+            <span className="truncate font-bold text-amber-300">{playerName}</span>
+            <span className="font-mono font-black text-white text-xs sm:text-sm">
+              {score}
             </span>
           </div>
-          <div className="rounded-2xl bg-black/50 border border-rose-400/40 px-2.5 py-1.5 text-center">
-            <p className="truncate text-[10px] font-bold text-rose-300">
-              {rival?.shortName || "Challenger"}
-            </p>
-            <p className="text-base sm:text-lg font-mono font-black text-white">{rivalScore}</p>
+
+          <div className="rounded-xl bg-black/55 border border-white/15 px-2 py-1 flex items-center justify-center gap-2">
+            <span className="inline-flex items-center gap-0.5 font-mono font-black text-emerald-300">
+              <Clock className="h-3 w-3" /> {mins}:{secs}
+            </span>
+            <span className="inline-flex items-center gap-0.5 font-black text-amber-300">
+              <Flame className="h-3 w-3 text-rose-400" /> {streak}x
+            </span>
+          </div>
+
+          <div className="rounded-xl bg-black/55 border border-rose-400/40 px-2 py-1 flex items-center justify-between">
+            {activeMode.opponents === 0 ? (
+              <>
+                <span className="inline-flex items-center gap-1 font-bold text-sky-300">
+                  <Target className="h-3 w-3" /> Goal
+                </span>
+                <span className="font-mono font-black text-white text-xs sm:text-sm">
+                  {activeMode.soloTarget}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="truncate font-bold text-rose-300">
+                  {rival?.shortName || "Rival"}
+                </span>
+                <span className="font-mono font-black text-white text-xs sm:text-sm">
+                  {rivalScore}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        {/* 3-Pyramid Responsive Grid */}
-        <div className="w-full max-w-3xl mx-auto py-1 overflow-x-auto no-scrollbar">
-          <div className="min-w-[500px] space-y-0">
-            {[0, 1, 2, 3].map((rowNum) => (
+        {/* 100% Responsive Zero-Overflow 3-Peak Pyramid Canvas (Fits 360px Portrait & Landscape!) */}
+        <div className="flex-1 min-h-0 relative w-full max-w-3xl mx-auto overflow-hidden">
+          {PYRAMID_NODES.map((node) => {
+            const card = pyramid[node.id];
+            if (!card) return null;
+            const uncovered = isNodeUncovered(node.id);
+            const matchable =
+              uncovered && (wildActive || isAdjacentRank(card, wasteCard));
+            const isHinted = hintNodeId === node.id;
+
+            return (
               <div
-                key={rowNum}
+                key={node.id}
                 style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(20, minmax(0, 1fr))",
-                  marginTop: rowNum === 0 ? 0 : -30,
+                  position: "absolute",
+                  left: `${node.xPct}%`,
+                  top: `${ROW_TOP_PCT[node.row]}%`,
+                  transform: "translateX(-50%)",
+                  zIndex: node.row * 10 + (isHinted ? 50 : 1),
                 }}
-                className="items-center"
               >
-                {PYRAMID_NODES.filter((n) => n.row === rowNum).map((node) => {
-                  const card = pyramid[node.id];
-                  if (!card) {
-                    return (
-                      <div
-                        key={node.id}
-                        style={{ gridColumn: `${node.col} / span 2` }}
-                        className="h-[68px] sm:h-20"
-                      />
-                    );
+                <PlayingCard
+                  card={card}
+                  faceDown={!uncovered}
+                  size="sm"
+                  playable={matchable}
+                  selected={matchable && wildActive}
+                  highlight={isHinted}
+                  className={
+                    !isHinted && matchable ? "ring-2 ring-amber-400" : ""
                   }
-                  const uncovered = isNodeUncovered(node.id);
-                  const matchable =
-                    uncovered && (wildActive || isAdjacentRank(card, wasteCard));
-                  const isHinted = hintNodeId === node.id;
-                  return (
-                    <div
-                      key={node.id}
-                      style={{ gridColumn: `${node.col} / span 2` }}
-                      className="flex justify-center"
-                    >
-                      <PlayingCard
-                        card={card}
-                        faceDown={!uncovered}
-                        size="sm"
-                        playable={matchable}
-                        selected={matchable && wildActive}
-                        className={
-                          isHinted
-                            ? "ring-2 ring-emerald-400 animate-pulse"
-                            : matchable
-                            ? "ring-2 ring-amber-400 shadow-amber-400/30"
-                            : ""
-                        }
-                        onClick={() => matchable && handlePyramidCardClick(node.id)}
-                      />
-                    </div>
-                  );
-                })}
+                  onClick={() => matchable && handlePyramidCardClick(node.id)}
+                />
               </div>
-            ))}
-          </div>
+            );
+          })}
         </div>
 
-        {/* Bottom Stock, Active Card & Pro Action Buttons */}
-        <div className="rounded-2xl bg-black/50 border border-white/15 p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-4">
-            <div className="flex flex-col items-center gap-1">
-              <span className="text-[9px] font-bold text-slate-300">
-                Stock ({stock.length})
-              </span>
-              {stock.length > 0 ? (
-                <PlayingCard
-                  faceDown
-                  size="md"
-                  onClick={handleDrawStock}
-                  className="ring-2 ring-emerald-400/60"
-                />
-              ) : (
-                <div className="w-14 h-20 rounded-lg border-2 border-dashed border-white/20 flex items-center justify-center text-[10px] text-slate-400">
-                  Empty
-                </div>
-              )}
-            </div>
+        {/* Bottom Dock: Stock + Active Card + Action Controls */}
+        <div className="shrink-0 rounded-xl bg-black/65 border border-white/15 px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <div className="flex flex-col items-center">
+                <span className="text-[7px] sm:text-[8px] font-bold text-slate-300">
+                  STOCK ({stock.length})
+                </span>
+                {stock.length > 0 ? (
+                  <PlayingCard
+                    faceDown
+                    size="sm"
+                    onClick={handleDrawStock}
+                    className="ring-1 ring-emerald-400/70"
+                  />
+                ) : (
+                  <div className="gk-card-sm rounded-[6px] border border-dashed border-white/20 flex items-center justify-center text-[8px] text-slate-400">
+                    0
+                  </div>
+                )}
+              </div>
 
-            <div className="flex flex-col items-center gap-1">
-              <span className="text-[9px] font-bold text-amber-300">
-                {wildActive ? "WILD READY!" : "ACTIVE CARD"}
-              </span>
-              {wasteCard && (
-                <PlayingCard
-                  card={wasteCard}
-                  size="md"
-                  animate="animate-play"
-                  selected={wildActive}
-                />
-              )}
+              <div className="flex flex-col items-center">
+                <span className="text-[7px] sm:text-[8px] font-black text-amber-300">
+                  {wildActive ? "WILD!" : "ACTIVE"}
+                </span>
+                {wasteCard && (
+                  <PlayingCard
+                    card={wasteCard}
+                    size="sm"
+                    animate="animate-play"
+                    selected={wildActive}
+                  />
+                )}
+              </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
             <button
               onClick={handleUndo}
               disabled={undosLeft <= 0 || undoStack.length === 0}
-              className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 px-3 py-2 text-xs font-bold text-white"
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 px-2 py-1 text-[10px] font-bold text-white"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> Undo ({undosLeft})
+              <RotateCcw className="h-3 w-3" /> Undo ({undosLeft})
             </button>
 
             <button
               onClick={handleHint}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-black text-white"
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2 py-1 text-[10px] font-black text-white"
             >
-              <Lightbulb className="h-3.5 w-3.5" /> Hint
+              <Lightbulb className="h-3 w-3" /> Hint
             </button>
 
             <button
               onClick={handleActivateWild}
               disabled={wildsLeft <= 0 || wildActive}
-              className="inline-flex items-center gap-1 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-35 px-3 py-2 text-xs font-black text-white"
+              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-30 px-2.5 py-1 text-[10px] font-black text-white"
             >
-              <Wand2 className="h-3.5 w-3.5" /> Wild ({wildsLeft})
+              <Wand2 className="h-3 w-3" /> Wild ({wildsLeft})
             </button>
 
             <button
@@ -453,19 +540,14 @@ export default function TriPeaksSolitaireGame({ game }) {
                   hasAnyMove ? "Submitted Score" : "No More Moves"
                 )
               }
-              className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-black ${
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10px] font-black ${
                 !hasAnyMove ? "gk-btn-primary text-white animate-pulse" : "gk-btn-gold"
               }`}
             >
-              <Flag className="h-3.5 w-3.5" />
+              <Flag className="h-3 w-3" />
               {hasAnyMove ? "Finish" : "Submit"}
             </button>
           </div>
-        </div>
-
-        <div className="text-center text-[10px] text-emerald-200/80 flex items-center justify-center gap-1">
-          <Sparkles className="h-3 w-3" />
-          Every 5x Streak awards +1 Free Wild Card!
         </div>
       </div>
     </GameShell>
