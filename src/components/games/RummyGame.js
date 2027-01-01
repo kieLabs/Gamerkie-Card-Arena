@@ -18,6 +18,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeckWithJokers,
@@ -34,7 +35,7 @@ const RUMMY_MODES = [
     id: "points",
     name: "Points Rummy",
     tag: "1 Deal • Fast",
-    desc: "Fast single-deal 13-card Rummy with Wild & Printed Jokers.",
+    desc: "Fast single-deal 13-card Rummy with Golden Wild & Printed Jokers.",
     entryCoins: 250,
     prizeCoins: 850,
     opponents: 3,
@@ -62,7 +63,11 @@ const RUMMY_MODES = [
 const TURN_SECONDS = 30;
 
 function isAnyJoker(card, wildRank) {
-  return !!card?.isPrintedJoker || card?.suit === "joker" || (wildRank && card?.rank === wildRank);
+  return (
+    !!card?.isPrintedJoker ||
+    card?.suit === "joker" ||
+    (wildRank && card?.rank === wildRank)
+  );
 }
 
 function smartAutoGroup(cards, wildRank) {
@@ -80,11 +85,166 @@ function smartAutoGroup(cards, wildRank) {
   return groups.length > 0 ? groups : [sorted];
 }
 
-// Evaluates opponent hand realistically into sequences & sets
-function evaluateOpponentHand(hand, wildRank) {
-  const groups = smartAutoGroup(hand, wildRank);
-  const res = evaluateRummyGroups(groups, wildRank);
-  return res;
+// ==========================================
+// SMART AI MELD ORGANIZER (Builds Pure Seq + Impure Seq + Sets!)
+// ==========================================
+function smartOrganizeRummyHand(cards, wildRank) {
+  const jokers = cards.filter((c) => isAnyJoker(c, wildRank));
+  let pool = cards.filter((c) => !isAnyJoker(c, wildRank));
+  const groups = [];
+
+  // Helper: Extract Pure Sequences (3-5 consecutive cards of same suit)
+  const extractPureRuns = (allowMultiple = true) => {
+    let found = true;
+    while (found) {
+      found = false;
+      const bySuit = { spades: [], hearts: [], clubs: [], diamonds: [] };
+      pool.forEach((c) => bySuit[c.suit]?.push(c));
+
+      for (const suit of Object.keys(bySuit)) {
+        const unique = [];
+        const seenVal = new Set();
+        [...bySuit[suit]]
+          .sort((a, b) => a.value - b.value)
+          .forEach((c) => {
+            if (!seenVal.has(c.value)) {
+              seenVal.add(c.value);
+              unique.push(c);
+            }
+          });
+
+        // Normal ascending runs
+        let run = [];
+        for (let i = 0; i < unique.length; i++) {
+          if (run.length === 0 || unique[i].value === run[run.length - 1].value + 1) {
+            run.push(unique[i]);
+          } else {
+            if (run.length >= 3) break;
+            run = [unique[i]];
+          }
+        }
+
+        // Check A-2-3 low-Ace run if no normal run found
+        if (run.length < 3) {
+          const ace = unique.find((c) => c.value === 14);
+          const two = unique.find((c) => c.value === 2);
+          const three = unique.find((c) => c.value === 3);
+          if (ace && two && three) {
+            run = [ace, two, three];
+          }
+        }
+
+        if (run.length >= 3) {
+          const take = run.slice(0, 4);
+          const takeIds = new Set(take.map((c) => c.id));
+          groups.push(take);
+          pool = pool.filter((c) => !takeIds.has(c.id));
+          found = allowMultiple;
+          break;
+        }
+      }
+    }
+  };
+
+  // Step 1: Extract all Pure Sequences first
+  extractPureRuns(true);
+
+  // Step 2: Build Impure Sequences using 1-gap / adjacent pairs + Jokers
+  const availableJokers = [...jokers];
+  let builtImpure = true;
+  while (builtImpure && availableJokers.length > 0) {
+    builtImpure = false;
+    const bySuit = { spades: [], hearts: [], clubs: [], diamonds: [] };
+    pool.forEach((c) => bySuit[c.suit]?.push(c));
+
+    for (const suit of Object.keys(bySuit)) {
+      const sorted = [...bySuit[suit]].sort((a, b) => a.value - b.value);
+      for (let i = 0; i < sorted.length - 1; i++) {
+        const diff = sorted[i + 1].value - sorted[i].value;
+        if (diff === 1 || diff === 2) {
+          const jkr = availableJokers.pop();
+          const meld = [sorted[i], sorted[i + 1], jkr];
+          const ids = new Set([sorted[i].id, sorted[i + 1].id]);
+          groups.push(meld);
+          pool = pool.filter((c) => !ids.has(c.id));
+          builtImpure = true;
+          break;
+        }
+      }
+      if (builtImpure) break;
+    }
+  }
+
+  // Step 3: Extract Pure Sets (3-4 same rank, different suits)
+  const byRank = {};
+  pool.forEach((c) => {
+    byRank[c.rank] = byRank[c.rank] || [];
+    byRank[c.rank].push(c);
+  });
+  Object.values(byRank).forEach((rankCards) => {
+    const distinctSuit = [];
+    const usedSuits = new Set();
+    rankCards.forEach((c) => {
+      if (!usedSuits.has(c.suit)) {
+        usedSuits.add(c.suit);
+        distinctSuit.push(c);
+      }
+    });
+    if (distinctSuit.length >= 3) {
+      const take = distinctSuit.slice(0, 4);
+      const ids = new Set(take.map((c) => c.id));
+      groups.push(take);
+      pool = pool.filter((c) => !ids.has(c.id));
+    }
+  });
+
+  // Step 4: Build Impure Sets (2 same rank different suits + 1 Joker)
+  if (availableJokers.length > 0) {
+    const remByRank = {};
+    pool.forEach((c) => {
+      remByRank[c.rank] = remByRank[c.rank] || [];
+      remByRank[c.rank].push(c);
+    });
+    Object.values(remByRank).forEach((rankCards) => {
+      if (availableJokers.length === 0) return;
+      const distinct = [];
+      const usedSuits = new Set();
+      rankCards.forEach((c) => {
+        if (!usedSuits.has(c.suit)) {
+          usedSuits.add(c.suit);
+          distinct.push(c);
+        }
+      });
+      if (distinct.length >= 2) {
+        const jkr = availableJokers.pop();
+        const take = [distinct[0], distinct[1], jkr];
+        const ids = new Set([distinct[0].id, distinct[1].id]);
+        groups.push(take);
+        pool = pool.filter((c) => !ids.has(c.id));
+      }
+    });
+  }
+
+  // Step 5: Attach leftover jokers to existing valid groups (or make joker group)
+  while (availableJokers.length > 0) {
+    const jkr = availableJokers.pop();
+    if (groups.length > 0 && groups[0].length < 5) {
+      groups[0].push(jkr);
+    } else if (pool.length >= 2) {
+      const c1 = pool.pop();
+      const c2 = pool.pop();
+      groups.push([c1, c2, jkr]);
+    } else {
+      pool.push(jkr);
+    }
+  }
+
+  if (pool.length > 0) {
+    groups.push(sortHandBySuit(pool));
+  }
+
+  const evalRes = evaluateRummyGroups(groups, wildRank);
+  return { groups, ...evalRes };
 }
 
 export default function RummyGame({ game }) {
@@ -92,7 +252,7 @@ export default function RummyGame({ game }) {
 
   const [setupOpen, setSetupOpen] = useState(true);
   const [activeMode, setActiveMode] = useState(RUMMY_MODES[0]);
-  const [players, setPlayers] = useState([]); // [{ id, name, shortName, initials, avatarColor, isUser, totalPts, eliminated }]
+  const [players, setPlayers] = useState([]);
   const [dealNumber, setDealNumber] = useState(1);
 
   const [stock, setStock] = useState([]);
@@ -101,11 +261,10 @@ export default function RummyGame({ game }) {
   const [finishCard, setFinishCard] = useState(null);
 
   const [userGroups, setUserGroups] = useState([]);
-  const [oppHands, setOppHands] = useState({}); // { [playerId]: Card[] }
+  const [oppHands, setOppHands] = useState({});
   const [selectedIds, setSelectedIds] = useState([]);
 
-  const [turnIdx, setTurnIdx] = useState(0); // Index inside `players`
-  // phase: DRAW | DISCARD | USER_FINISH_REVIEW | OPP_DECLARED_REVIEW | DEAL_SUMMARY
+  const [turnIdx, setTurnIdx] = useState(0);
   const [phase, setPhase] = useState("DRAW");
   const [declaringPlayer, setDeclaringPlayer] = useState(null);
   const [dealSummaryRows, setDealSummaryRows] = useState([]);
@@ -120,7 +279,6 @@ export default function RummyGame({ game }) {
       ...createDeckWithJokers(1),
     ]);
 
-    // Pick a non-printed-joker card as the Cut Wild Joker
     let wildIdx = doubleDeck.findIndex((c) => !c.isPrintedJoker);
     if (wildIdx < 0) wildIdx = 0;
     const [wild] = doubleDeck.splice(wildIdx, 1);
@@ -184,6 +342,19 @@ export default function RummyGame({ game }) {
     [deductCoins, playerName, startDeal]
   );
 
+  // Instant Working Play Again (Same Mode, Fresh Table!)
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(activeMode.opponents || 3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  // Search Table (Opens Mode / Friend Room Selector cleanly!)
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const flatUserCards = useMemo(() => userGroups.flat(), [userGroups]);
 
   const evalResult = useMemo(() => {
@@ -213,33 +384,42 @@ export default function RummyGame({ game }) {
   );
 
   const getSafeStock = (currStock, currDiscard) => {
-    if (currStock.length > 0) return { nextStock: currStock, nextDiscard: currDiscard };
-    if (currDiscard.length <= 1) return { nextStock: [], nextDiscard: currDiscard };
+    if (currStock.length > 0)
+      return { nextStock: currStock, nextDiscard: currDiscard };
+    if (currDiscard.length <= 1)
+      return { nextStock: [], nextDiscard: currDiscard };
     const top = currDiscard[currDiscard.length - 1];
     const recycled = shuffleDeck(currDiscard.slice(0, -1));
     return { nextStock: recycled, nextDiscard: [top] };
   };
 
   // ==========================================
-  // SETTLE DEAL (Handles Points, 101 Pool & 2 Deals!)
+  // SETTLE DEAL + BUILD FULL VISUAL SHOWDOWN FOR ALL 4 PLAYERS
   // ==========================================
   const concludeDeal = useCallback(
     (winnerId, userDealPts, headlineReason) => {
       const dealScores = {};
+      const analyzedMap = {};
+
       const updatedPlayers = players.map((p) => {
         if (p.eliminated) {
           dealScores[p.id] = 0;
+          analyzedMap[p.id] = [];
           return p;
         }
         let dPts = 0;
-        if (p.id === winnerId) {
-          dPts = 0;
-        } else if (p.isUser) {
-          dPts = userDealPts;
+        if (p.isUser) {
+          dPts = p.id === winnerId ? 0 : userDealPts;
+          analyzedMap[p.id] = evalResult.analyzed;
         } else {
-          const ev = evaluateOpponentHand(oppHands[p.id] || [], wildCard?.rank);
-          dPts = Math.max(8, Math.min(80, ev.deadwood || 28));
+          const organized = smartOrganizeRummyHand(
+            oppHands[p.id] || [],
+            wildCard?.rank
+          );
+          analyzedMap[p.id] = organized.analyzed;
+          dPts = p.id === winnerId ? 0 : Math.max(2, Math.min(80, organized.deadwood));
         }
+
         dealScores[p.id] = dPts;
         const nextTotal = p.totalPts + dPts;
         const isOut = activeMode.id === "pool101" && nextTotal >= 101;
@@ -252,21 +432,46 @@ export default function RummyGame({ game }) {
 
       setPlayers(updatedPlayers);
 
-      const summary = updatedPlayers.map((p) => ({
-        id: p.id,
-        name: p.name,
-        isUser: p.isUser,
-        dealPts: dealScores[p.id],
-        totalPts: p.totalPts,
-        eliminated: p.eliminated,
-        wonDeal: p.id === winnerId,
-      }));
-      setDealSummaryRows(summary);
+      // Build Visual Showdown Cards List sorted Winner -> Lowest Loss -> Highest Loss
+      const showdownHands = [...updatedPlayers]
+        .sort((a, b) => {
+          if (a.id === winnerId) return -1;
+          if (b.id === winnerId) return 1;
+          return dealScores[a.id] - dealScores[b.id];
+        })
+        .map((p) => {
+          const wonDeal = p.id === winnerId;
+          const pts = dealScores[p.id];
+          return {
+            id: p.id,
+            name: p.name,
+            isUser: p.isUser,
+            wonDeal,
+            dealPts: pts,
+            totalPts: p.totalPts,
+            eliminated: p.eliminated,
+            statusTag: wonDeal
+              ? "WINNER"
+              : p.eliminated
+              ? "ELIMINATED"
+              : `LOST (-${pts} pts)`,
+            pointsLabel:
+              activeMode.id === "points"
+                ? wonDeal
+                  ? "0 pts (WON)"
+                  : `-${pts} pts`
+                : wonDeal
+                ? `0 pts • Tot: ${p.totalPts}`
+                : `+${pts} pts • Tot: ${p.totalPts}`,
+            groups: analyzedMap[p.id] || [],
+          };
+        });
+
+      setDealSummaryRows(showdownHands);
 
       const userObj = updatedPlayers[0];
       const survivingOpps = updatedPlayers.slice(1).filter((p) => !p.eliminated);
 
-      // Check Match End Conditions per Mode
       let matchOver = false;
       let userWonMatch = false;
       let matchTitle = headlineReason;
@@ -277,14 +482,14 @@ export default function RummyGame({ game }) {
         userWonMatch = winnerId === "user";
         matchTitle = userWonMatch ? "Valid Rummy Declaration!" : headlineReason;
         matchSubtitle = userWonMatch
-          ? "Zero deadwood! You won the Points Rummy table."
-          : `You finished with ${userDealPts} points.`;
+          ? "0 pts! Inspect every player's arranged hand below."
+          : `You lost by ${userDealPts} points. Inspect all revealed hands below.`;
       } else if (activeMode.id === "pool101") {
         if (userObj.eliminated) {
           matchOver = true;
           userWonMatch = false;
           matchTitle = "Eliminated from 101 Pool";
-          matchSubtitle = `Your cumulative score reached ${userObj.totalPts} pts (Limit: 101).`;
+          matchSubtitle = `Cumulative score reached ${userObj.totalPts} pts (Limit: 101).`;
         } else if (survivingOpps.length === 0) {
           matchOver = true;
           userWonMatch = true;
@@ -312,34 +517,22 @@ export default function RummyGame({ game }) {
           recordMatch({ won: false, coinDelta: 0 });
         }
 
-        const scoreboard = [...updatedPlayers]
-          .sort((a, b) => a.totalPts - b.totalPts)
-          .map((p) => ({
-            name: `${p.name}${p.eliminated ? " (Out)" : ""}`,
-            score:
-              activeMode.id === "points"
-                ? `${dealScores[p.id]} pts`
-                : `${p.totalPts} pts`,
-            isUser: p.isUser,
-          }));
-
         setResult({
           won: userWonMatch,
           title: matchTitle,
           subtitle: matchSubtitle,
           coinDelta: userWonMatch ? activeMode.prizeCoins : -activeMode.entryCoins,
-          scoreboard,
+          wildRank: wildCard?.rank || null,
+          showdownHands,
         });
       } else {
         if (winnerId === "user") soundFX.winFanfare();
         else soundFX.chipClick();
         setPhase("DEAL_SUMMARY");
-        setStatusText(
-          `Deal #${dealNumber} Complete! ${headlineReason} — Tap Next Deal to continue.`
-        );
+        setStatusText(`Deal #${dealNumber} Complete! ${headlineReason}`);
       }
     },
-    [players, oppHands, wildCard, activeMode, dealNumber, recordMatch]
+    [players, evalResult.analyzed, oppHands, wildCard, activeMode, dealNumber, recordMatch]
   );
 
   // ==========================================
@@ -471,7 +664,8 @@ export default function RummyGame({ game }) {
   const handleUserDiscard = useCallback(
     (explicitId = null) => {
       if (turnIdx !== 0 || phase !== "DISCARD" || result) return;
-      const targetId = explicitId || (selectedIds.length === 1 ? selectedIds[0] : null);
+      const targetId =
+        explicitId || (selectedIds.length === 1 ? selectedIds[0] : null);
       if (!targetId) return;
 
       let discarded = null;
@@ -501,7 +695,14 @@ export default function RummyGame({ game }) {
   );
 
   const handleStartFinish = () => {
-    if (turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1 || result) return;
+    if (
+      turnIdx !== 0 ||
+      phase !== "DISCARD" ||
+      selectedIds.length !== 1 ||
+      result
+    ) {
+      return;
+    }
     const targetId = selectedIds[0];
     let picked = null;
     const updated = userGroups
@@ -573,14 +774,14 @@ export default function RummyGame({ game }) {
     );
   };
 
-  // ==========================================
-  // CLEAN REACT TIMER (Zero Side-Effects Inside setState!)
-  // ==========================================
+  // Clean Decoupled React Turn Timer
   const isUserClockActive =
     !setupOpen &&
     !result &&
     phase !== "DEAL_SUMMARY" &&
-    (turnIdx === 0 || phase === "USER_FINISH_REVIEW" || phase === "OPP_DECLARED_REVIEW");
+    (turnIdx === 0 ||
+      phase === "USER_FINISH_REVIEW" ||
+      phase === "OPP_DECLARED_REVIEW");
 
   useEffect(() => {
     if (!isUserClockActive) return;
@@ -610,7 +811,7 @@ export default function RummyGame({ game }) {
   ]);
 
   // ==========================================
-  // OPPONENTS SMART TURN LOOP
+  // SMART OPPONENT AI (Actively Optimizes Melds & Declares When Arranged!)
   // ==========================================
   useEffect(() => {
     if (
@@ -638,33 +839,55 @@ export default function RummyGame({ game }) {
       const { nextStock, nextDiscard } = getSafeStock(stock, discardPile);
       let updatedStock = [...nextStock];
       let updatedDiscard = [...nextDiscard];
-      let drawn = null;
 
+      const currentEval = smartOrganizeRummyHand(hand, wildCard?.rank);
       const topD = updatedDiscard[updatedDiscard.length - 1];
-      const wantsOpen =
-        topD &&
-        (isAnyJoker(topD, wildCard?.rank) ||
-          hand.some(
-            (c) => c.suit === topD.suit && Math.abs(c.value - topD.value) === 1
-          ));
 
-      if (wantsOpen && Math.random() > 0.4) drawn = updatedDiscard.pop();
-      else if (updatedStock.length > 0) drawn = updatedStock.pop();
-      if (drawn) hand.push(drawn);
+      // Check whether picking top Open card lowers opponent deadwood
+      let tookOpen = false;
+      if (topD) {
+        const test14 = [...hand, topD];
+        let bestWithOpen = 999;
+        for (const candDrop of test14) {
+          if (candDrop.id === topD.id) continue;
+          const ev = smartOrganizeRummyHand(
+            test14.filter((c) => c.id !== candDrop.id),
+            wildCard?.rank
+          );
+          if (ev.deadwood < bestWithOpen) bestWithOpen = ev.deadwood;
+        }
+        if (bestWithOpen < currentEval.deadwood || isAnyJoker(topD, wildCard?.rank)) {
+          hand.push(updatedDiscard.pop());
+          tookOpen = true;
+        }
+      }
 
-      // Discard highest deadwood non-joker card
-      let dropIdx = 0;
-      let highestPts = -1;
-      hand.forEach((c, i) => {
-        if (isAnyJoker(c, wildCard?.rank)) return;
-        const pts = RUMMY_POINTS[c.rank] || 0;
-        if (pts > highestPts) {
-          highestPts = pts;
-          dropIdx = i;
+      if (!tookOpen && updatedStock.length > 0) {
+        hand.push(updatedStock.pop());
+      }
+
+      // Evaluate all 14 possible discards & pick the one yielding the BEST arranged 13-card hand!
+      let bestDiscardIdx = 0;
+      let bestDeadwood = 999;
+      let bestEvalAfter = null;
+
+      hand.forEach((cand, idx) => {
+        if (isAnyJoker(cand, wildCard?.rank) && hand.length > 1) return;
+        const remaining13 = hand.filter((_, i) => i !== idx);
+        const ev = smartOrganizeRummyHand(remaining13, wildCard?.rank);
+        const tieBreak = RUMMY_POINTS[cand.rank] || 0;
+        if (
+          ev.deadwood < bestDeadwood ||
+          (ev.deadwood === bestDeadwood &&
+            tieBreak > (RUMMY_POINTS[hand[bestDiscardIdx]?.rank] || 0))
+        ) {
+          bestDeadwood = ev.deadwood;
+          bestDiscardIdx = idx;
+          bestEvalAfter = ev;
         }
       });
 
-      const [thrown] = hand.splice(dropIdx, 1);
+      const [thrown] = hand.splice(bestDiscardIdx, 1);
       if (thrown) updatedDiscard.push(thrown);
 
       soundFX.cardSnap();
@@ -672,19 +895,17 @@ export default function RummyGame({ game }) {
       setDiscardPile(updatedDiscard);
       setOppHands((prev) => ({ ...prev, [currOpp.id]: hand }));
 
-      const oppEval = evaluateOpponentHand(hand, wildCard?.rank);
-      const canOppDeclare =
-        oppEval.canDeclare ||
-        (turnCount >= 11 && oppEval.deadwood <= 28 && Math.random() < 0.16);
+      const finalEval = bestEvalAfter || smartOrganizeRummyHand(hand, wildCard?.rank);
 
-      if (canOppDeclare) {
+      // Genuine Declaration when Opponent completes Pure Seq + 2nd Seq + 0 Deadwood!
+      if (finalEval.canDeclare) {
         soundFX.turnAlert();
         setDeclaringPlayer(currOpp);
         setFinishCard(thrown || null);
         setPhase("OPP_DECLARED_REVIEW");
         setTurnTimer(TURN_SECONDS);
         setStatusText(
-          `${currOpp.shortName} DECLARED! Arrange your 13 cards & Submit!`
+          `${currOpp.shortName} DECLARED RUMMY (0 pts)! Arrange your cards & Submit!`
         );
         return;
       }
@@ -697,7 +918,7 @@ export default function RummyGame({ game }) {
         setStatusText("Your Turn: Draw from Closed Deck or Open Pile");
         soundFX.turnAlert();
       }
-    }, 850);
+    }, 800);
 
     return () => clearTimeout(timer);
   }, [
@@ -710,16 +931,12 @@ export default function RummyGame({ game }) {
     stock,
     discardPile,
     wildCard,
-    turnCount,
     getNextActivePlayerIdx,
   ]);
 
   const topDiscard = discardPile[discardPile.length - 1] || null;
   const isReviewMode =
     phase === "USER_FINISH_REVIEW" || phase === "OPP_DECLARED_REVIEW";
-  const oppLeft = players[1] || null;
-  const oppTop = players[2] || null;
-  const oppRight = players[3] || null;
 
   const renderOppSeat = (opp, seatIdx, align) =>
     opp ? (
@@ -745,9 +962,12 @@ export default function RummyGame({ game }) {
     <GameShell
       game={game}
       statusText={statusText}
-      roundLabel={`${activeMode.name}${activeMode.id !== "points" ? ` • D${dealNumber}` : ""} • ${evalResult.deadwood} pts`}
+      roundLabel={`${activeMode.name}${
+        activeMode.id !== "points" ? ` • D${dealNumber}` : ""
+      } • ${evalResult.deadwood} pts`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -759,44 +979,63 @@ export default function RummyGame({ game }) {
 
       <OvalTable
         feltTheme="green"
-        topSeat={renderOppSeat(oppTop, 2, "center")}
-        leftSeat={renderOppSeat(oppLeft, 1, "left")}
-        rightSeat={renderOppSeat(oppRight, 3, "right")}
+        topSeat={renderOppSeat(players[2], 2, "center")}
+        leftSeat={renderOppSeat(players[1], 1, "left")}
+        rightSeat={renderOppSeat(players[3], 3, "right")}
         center={
           phase === "DEAL_SUMMARY" ? (
-            <div className="w-full max-w-sm rounded-2xl bg-black/85 border border-amber-400/60 p-3 text-center animate-deal">
-              <h2 className="text-xs sm:text-sm font-black text-amber-300">
-                Deal #{dealNumber} Standings ({activeMode.name})
+            <div className="w-full max-w-lg rounded-2xl bg-black/90 border border-amber-400/60 p-2.5 text-center animate-deal max-h-[210px] flex flex-col gap-1.5">
+              <h2 className="text-xs font-black text-amber-300 shrink-0">
+                Deal #{dealNumber} Showdown ({activeMode.name})
               </h2>
-              <div className="mt-2 space-y-1 text-[10px] sm:text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1 text-left">
                 {dealSummaryRows.map((row) => (
                   <div
                     key={row.id}
-                    className={`flex items-center justify-between rounded-lg px-2 py-1 ${
-                      row.isUser
-                        ? "bg-amber-500/20 text-amber-200 font-bold"
-                        : "bg-white/5 text-slate-200"
+                    className={`rounded-lg p-1.5 border ${
+                      row.wonDeal
+                        ? "bg-emerald-950/60 border-emerald-400/50"
+                        : "bg-white/5 border-white/10"
                     }`}
                   >
-                    <span className="truncate">
-                      {row.name} {row.eliminated ? "(OUT)" : row.wonDeal ? "★" : ""}
-                    </span>
-                    <span className="font-mono shrink-0">
-                      +{row.dealPts} (Tot: {row.totalPts})
-                    </span>
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-black text-white">
+                        {row.name}{" "}
+                        <span className="text-[9px] text-amber-300">
+                          ({row.statusTag})
+                        </span>
+                      </span>
+                      <span className="font-mono font-bold text-emerald-300">
+                        {row.pointsLabel}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {(row.groups || []).map((g, gi) => (
+                        <div key={gi} className="flex items-center -space-x-2.5 shrink-0">
+                          {g.cards.map((c) => (
+                            <PlayingCard
+                              key={c.id}
+                              card={c}
+                              isWild={isAnyJoker(c, wildCard?.rank)}
+                              size="xs"
+                            />
+                          ))}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))}
               </div>
               <button
                 onClick={() => startDeal(players, dealNumber + 1, activeMode)}
-                className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-4 py-1.5 text-xs font-black text-white"
+                className="shrink-0 mx-auto inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-4 py-1 text-xs font-black text-white"
               >
-                Deal #{dealNumber + 1} <ArrowRight className="h-3.5 w-3.5" />
+                Next Deal (#{dealNumber + 1}) <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1.5">
-              {/* Deck Row: Wild Joker + Closed + Open + Finish Slot */}
+              {/* Deck Row: Golden Wild Joker + Closed + Open + Finish Slot */}
               <div className="flex items-center justify-center gap-2.5 sm:gap-5">
                 {wildCard && (
                   <div className="flex flex-col items-center gap-0.5">
@@ -864,7 +1103,9 @@ export default function RummyGame({ game }) {
                       type="button"
                       onClick={handleStartFinish}
                       disabled={
-                        turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
+                        turnIdx !== 0 ||
+                        phase !== "DISCARD" ||
+                        selectedIds.length !== 1
                       }
                       className="gk-card-sm rounded-md border border-dashed border-amber-400/60 bg-black/35 flex flex-col items-center justify-center text-[8px] font-black text-amber-300 disabled:opacity-40"
                     >
@@ -874,9 +1115,8 @@ export default function RummyGame({ game }) {
                 </div>
               </div>
 
-              {/* Compact Review / Submit Banner */}
               {isReviewMode && (
-                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/85 border border-amber-400 px-3 py-1.5 text-[10px] sm:text-xs animate-deal">
+                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/88 border border-amber-400 px-3 py-1.5 text-[10px] sm:text-xs animate-deal">
                   <span className="font-bold text-amber-200">
                     {phase === "USER_FINISH_REVIEW"
                       ? evalResult.canDeclare
@@ -905,12 +1145,13 @@ export default function RummyGame({ game }) {
         }
         bottomDock={
           <div className="rounded-2xl bg-black/65 border border-white/10 px-2 py-1.5 flex flex-col gap-1">
-            {/* Slim Meld Status + Timer Strip */}
             <div className="flex items-center justify-between gap-2 text-[10px] px-1">
               <div className="flex items-center gap-2.5 truncate">
                 <span
                   className={`font-black ${
-                    evalResult.pureSeqCount >= 1 ? "text-emerald-400" : "text-amber-300"
+                    evalResult.pureSeqCount >= 1
+                      ? "text-emerald-400"
+                      : "text-amber-300"
                   }`}
                 >
                   Pure: {evalResult.pureSeqCount >= 1 ? "✓" : "0/1"}
@@ -952,7 +1193,6 @@ export default function RummyGame({ game }) {
               </div>
             </div>
 
-            {/* Single-Line Horizontal Card Groups (NEVER wraps to 2 rows!) */}
             <div className="flex flex-nowrap items-end overflow-x-auto no-scrollbar gap-2 px-1 pt-2 pb-0.5">
               {evalResult.analyzed.map((grp, gIdx) => (
                 <div
@@ -996,7 +1236,9 @@ export default function RummyGame({ game }) {
                     {grp.cards.map((card, cIdx) => (
                       <div
                         key={card.id}
-                        style={{ marginLeft: cIdx === 0 ? 0 : "var(--c-fan-overlap)" }}
+                        style={{
+                          marginLeft: cIdx === 0 ? 0 : "var(--c-fan-overlap)",
+                        }}
                       >
                         <PlayingCard
                           card={card}
@@ -1013,7 +1255,6 @@ export default function RummyGame({ game }) {
               ))}
             </div>
 
-            {/* Compact Single-Line Action Toolbar */}
             <div className="flex items-center justify-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
               <button
                 onClick={() => handleMoveCard(-1)}
@@ -1048,7 +1289,9 @@ export default function RummyGame({ game }) {
                   <button
                     onClick={() => handleUserDiscard()}
                     disabled={
-                      turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
+                      turnIdx !== 0 ||
+                      phase !== "DISCARD" ||
+                      selectedIds.length !== 1
                     }
                     className="shrink-0 rounded-lg gk-btn-gold disabled:opacity-30 px-3 py-1 text-[10px] font-black"
                   >
@@ -1057,7 +1300,9 @@ export default function RummyGame({ game }) {
                   <button
                     onClick={handleStartFinish}
                     disabled={
-                      turnIdx !== 0 || phase !== "DISCARD" || selectedIds.length !== 1
+                      turnIdx !== 0 ||
+                      phase !== "DISCARD" ||
+                      selectedIds.length !== 1
                     }
                     className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-emerald-500 disabled:opacity-30 px-3 py-1 text-[10px] font-black text-slate-950"
                   >
