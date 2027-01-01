@@ -15,6 +15,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeck,
@@ -42,7 +43,7 @@ const WIN_PATTI_MODES = [
     id: "joker",
     name: "Joker Wild",
     tag: "1 Wild Rank",
-    desc: "A random Joker rank is cut on the table — turns into any card!",
+    desc: "A random Golden Joker rank is cut on the table — turns into any card!",
     entryCoins: 400,
     prizeCoins: 1500,
     opponents: 3,
@@ -75,7 +76,6 @@ function evaluateSeatHand(cards, modeId, jokerRank) {
   return evaluateThreeCardHand(cards);
 }
 
-// Returns >0 if A beats B, <0 if B beats A, 0 if exact tie
 function compareWinPatti(evA, evB, modeId) {
   if (evA.score === evB.score) return 0;
   if (modeId === "muflis") {
@@ -97,11 +97,8 @@ export default function WinPattiGame({ game }) {
   const [turnIndex, setTurnIndex] = useState(0);
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
 
-  // Interactive Side Show Request sent TO User
-  const [incomingSideShow, setIncomingSideShow] = useState(null); // { requesterIdx }
+  const [incomingSideShow, setIncomingSideShow] = useState(null);
   const [tableNotice, setTableNotice] = useState("");
-
-  // showdownStage: null | "REVEALING" | "FINAL"
   const [showdownStage, setShowdownStage] = useState(null);
   const [showdownSummary, setShowdownSummary] = useState(null);
   const [statusText, setStatusText] = useState("Choose a Win Patti mode...");
@@ -175,6 +172,17 @@ export default function WinPattiGame({ game }) {
     [startRound]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(activeMode.opponents || 3);
+    startRound(activeMode, freshOpps);
+  }, [activeMode, startRound]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const getNextActiveSeat = (list, fromIdx) => {
     let idx = (fromIdx + 1) % list.length;
     for (let step = 0; step < list.length; step++) {
@@ -223,15 +231,11 @@ export default function WinPattiGame({ game }) {
     [result, activeMode, jokerCard, recordMatch]
   );
 
-  // ==========================================
-  // LIVE SHOWDOWN: FLIPS ALL ACTIVE HANDS (INCLUDING BLIND!) FACE-UP FIRST!
-  // ==========================================
   const triggerShowdown = useCallback(
     (currSeats, finalPot, reason = "Showdown", requesterSeatIdx = -1) => {
       const revealedSeats = currSeats.map((s) => ({
         ...s,
         wasBlindAtShow: !s.seen,
-        // Force EVERY non-packed player (including Blind!) face-up on the Oval Table!
         seen: s.packed ? s.seen : true,
       }));
 
@@ -251,7 +255,6 @@ export default function WinPattiGame({ game }) {
           winner = candidate;
           best = candEval;
         } else if (cmp === 0 && requesterSeatIdx !== -1) {
-          // Authentic Indian Teen Patti Rule: On exact tie, the Show requester LOSES!
           const requesterId = currSeats[requesterSeatIdx]?.id;
           if (winner.id === requesterId) {
             winner = candidate;
@@ -288,7 +291,6 @@ export default function WinPattiGame({ game }) {
     [activeMode, jokerCard]
   );
 
-  // Auto-open Result Modal after 3.8s so user inspects all revealed Blind & Seen cards
   useEffect(() => {
     if (showdownStage !== "REVEALING" || !showdownSummary) return;
     const t = setTimeout(() => {
@@ -306,9 +308,6 @@ export default function WinPattiGame({ game }) {
     setStatusText("Cards Seen! Play Chaal, Raise 2x, Side Show, or Pack.");
   };
 
-  // ==========================================
-  // RESOLVE SIDE SHOW RESPONSE (Accept or Decline)
-  // ==========================================
   const resolveSideShow = useCallback(
     (requesterIdx, targetIdx, accepted, currSeats = seats, currPot = pot) => {
       setIncomingSideShow(null);
@@ -331,12 +330,11 @@ export default function WinPattiGame({ game }) {
       const tgtEval = evaluateSeatHand(tgt.hand, activeMode.id, jokerCard?.rank);
       const cmp = compareWinPatti(reqEval, tgtEval, activeMode.id);
 
-      // Authentic rule: on exact tie (cmp === 0), requester loses Side Show!
       if (cmp > 0) {
         updated[targetIdx] = { ...tgt, packed: true, lastAction: "Lost Side Show" };
         updated[requesterIdx] = { ...req, lastAction: "Won Side Show" };
         setTableNotice(
-          `Side Show Accepted: ${req.shortName} (${reqEval.label}) beat ${tgt.shortName} (${tgtEval.label})!`
+          `Side Show: ${req.shortName} (${reqEval.label}) beat ${tgt.shortName} (${tgtEval.label})!`
         );
         if (req.isUser) soundFX.winFanfare();
         else soundFX.loseTone();
@@ -344,7 +342,7 @@ export default function WinPattiGame({ game }) {
         updated[requesterIdx] = { ...req, packed: true, lastAction: "Lost Side Show" };
         updated[targetIdx] = { ...tgt, lastAction: "Won Side Show" };
         setTableNotice(
-          `Side Show Accepted: ${tgt.shortName} (${tgtEval.label}) beat ${req.shortName} (${reqEval.label})!`
+          `Side Show: ${tgt.shortName} (${tgtEval.label}) beat ${req.shortName} (${reqEval.label})!`
         );
         if (tgt.isUser) soundFX.winFanfare();
         else soundFX.loseTone();
@@ -368,9 +366,6 @@ export default function WinPattiGame({ game }) {
     [seats, pot, activeMode.id, jokerCard, triggerShowdown]
   );
 
-  // ==========================================
-  // CORE PLAYER ACTION HANDLER
-  // ==========================================
   const handleAction = useCallback(
     (seatIdx, action, doubled = false) => {
       if (showdownStage || result || incomingSideShow) return;
@@ -394,7 +389,6 @@ export default function WinPattiGame({ game }) {
         nextPot += pay;
 
         const nextBlindTurns = actor.seen ? actor.blindTurns : actor.blindTurns + 1;
-        // Authentic 4-Blind Limit -> Auto Seen!
         const autoSeen = !actor.seen && nextBlindTurns >= 4;
 
         soundFX.chipClick();
@@ -426,7 +420,6 @@ export default function WinPattiGame({ game }) {
           soundFX.chipClick();
 
           if (prevIdx === 0) {
-            // Opponent requested Side Show against User -> Ask User to Accept or Decline!
             setIncomingSideShow({ requesterIdx: seatIdx });
             setTurnTimer(15);
             setStatusText(
@@ -436,7 +429,6 @@ export default function WinPattiGame({ game }) {
             return;
           }
 
-          // User requested Side Show against Opponent -> Opponent decides Accept/Decline
           const oppEval = evaluateSeatHand(
             updated[prevIdx].hand,
             activeMode.id,
@@ -481,9 +473,13 @@ export default function WinPattiGame({ game }) {
         triggerShowdown(updated, nextPot, "Pot Limit Reached — Forced Show");
         return;
       }
-      // If any remaining player ran out of chips, trigger Showdown cleanly
       if (updated[seatIdx].chips <= 0 && !updated[seatIdx].packed) {
-        triggerShowdown(updated, nextPot, `${actor.shortName} All-In Showdown`, seatIdx);
+        triggerShowdown(
+          updated,
+          nextPot,
+          `${actor.shortName} All-In Showdown`,
+          seatIdx
+        );
         return;
       }
 
@@ -511,9 +507,6 @@ export default function WinPattiGame({ game }) {
     ]
   );
 
-  // ==========================================
-  // CLEAN REACT TIMER (User Turn + Side Show Prompt)
-  // ==========================================
   const isUserTurn =
     !setupOpen &&
     !result &&
@@ -549,9 +542,6 @@ export default function WinPattiGame({ game }) {
     handleAction,
   ]);
 
-  // ==========================================
-  // OPPONENTS SMART TEEN PATTI AI LOOP
-  // ==========================================
   useEffect(() => {
     if (
       setupOpen ||
@@ -571,7 +561,6 @@ export default function WinPattiGame({ game }) {
       const activeCount = activeSeats.length;
       const roll = Math.random();
 
-      // Inspect cards if blind after pot builds or near 4-blind limit
       if (!actor.seen && (actor.blindTurns >= 2 || (pot >= 350 && roll > 0.45))) {
         setSeats((prev) =>
           prev.map((s, i) => (i === turnIndex ? { ...s, seen: true } : s))
@@ -579,16 +568,15 @@ export default function WinPattiGame({ game }) {
       }
 
       const strongHand =
-        activeMode.id === "muflis" ? ev.rank === 1 && ev.score < 104500 : ev.rank >= 3;
-      const weakHand =
-        activeMode.id === "muflis" ? ev.rank >= 2 : ev.rank === 1;
+        activeMode.id === "muflis"
+          ? ev.rank === 1 && ev.score < 104500
+          : ev.rank >= 3;
+      const weakHand = activeMode.id === "muflis" ? ev.rank >= 2 : ev.rank === 1;
 
-      // Check Show eligibility (Blind can always show; Seen can show if opponent is Seen)
       const otherSeat = activeSeats.find((s) => s.id !== actor.id);
       const canShowNow =
         activeCount === 2 && (!actor.seen || (otherSeat && otherSeat.seen));
 
-      // Check Side Show eligibility (3+ active & both Seen)
       const prevIdx = getPrevActiveSeat(seats, turnIndex);
       const canSideShowNow =
         activeCount >= 3 &&
@@ -603,7 +591,11 @@ export default function WinPattiGame({ game }) {
         handleAction(turnIndex, "SIDESHOW");
       } else if (actor.seen && weakHand && currentStake >= 100 && roll > 0.42) {
         handleAction(turnIndex, "PACK");
-      } else if (strongHand && currentStake < activeMode.maxStake / 2 && roll > 0.52) {
+      } else if (
+        strongHand &&
+        currentStake < activeMode.maxStake / 2 &&
+        roll > 0.52
+      ) {
         handleAction(turnIndex, "CHAAL", true);
       } else {
         handleAction(turnIndex, "CHAAL", false);
@@ -637,7 +629,6 @@ export default function WinPattiGame({ game }) {
 
   const otherRemainingSeat =
     activeCount === 2 ? activeSeats.find((s) => !s.isUser) : null;
-  // Authentic Teen Patti Show rule: Blind can always Show; Seen can Show when opponent is Seen
   const canUserShow =
     activeCount === 2 &&
     (!user?.seen || (otherRemainingSeat && otherRemainingSeat.seen));
@@ -710,7 +701,8 @@ export default function WinPattiGame({ game }) {
       statusText={statusText}
       roundLabel={`${activeMode.name} • Pot ${pot}/${activeMode.potLimit}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -727,7 +719,6 @@ export default function WinPattiGame({ game }) {
         rightSeat={renderOppSeat(seats[3], 3, "right")}
         center={
           <div className="flex flex-col items-center justify-center gap-1.5 text-center">
-            {/* Table Pot + Joker Cut Card */}
             <div className="flex items-center gap-2">
               <div className="rounded-full bg-black/75 border border-amber-400/70 px-3.5 py-1 flex items-center gap-2 shadow-xl">
                 <Coins className="h-4 w-4 text-amber-400" />
@@ -757,7 +748,6 @@ export default function WinPattiGame({ game }) {
               </div>
             )}
 
-            {/* Incoming Side Show Accept / Decline Prompt */}
             {incomingSideShow && (
               <div className="rounded-2xl bg-black/90 border-2 border-amber-400 px-4 py-2 space-y-1.5 animate-deal shadow-2xl">
                 <p className="text-xs font-black text-amber-300">
@@ -770,7 +760,7 @@ export default function WinPattiGame({ game }) {
                     }
                     className="rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1 text-xs font-black text-slate-950"
                   >
-                    Accept & Compare
+                    Accept &amp; Compare
                   </button>
                   <button
                     onClick={() =>
@@ -784,7 +774,6 @@ export default function WinPattiGame({ game }) {
               </div>
             )}
 
-            {/* Live Showdown Reveal Banner */}
             {showdownStage === "REVEALING" && showdownSummary && (
               <div className="rounded-2xl bg-black/90 border-2 border-amber-400 px-4 py-2 space-y-1 animate-deal shadow-2xl">
                 <p className="text-xs sm:text-sm font-black text-amber-300">
@@ -810,8 +799,9 @@ export default function WinPattiGame({ game }) {
         }
         bottomDock={
           user ? (
+            /* 3-Zone Pro Landscape Dock: Profile Left | CENTER CARDS | Actions Right */
             <div
-              className={`rounded-2xl bg-black/70 border px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 ${
+              className={`rounded-2xl bg-black/72 border px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-1.5 ${
                 showdownStage === "REVEALING" && showdownSummary?.winner?.isUser
                   ? "border-amber-400 ring-1 ring-amber-400"
                   : isUserTurn
@@ -819,31 +809,9 @@ export default function WinPattiGame({ game }) {
                   : "border-white/15"
               }`}
             >
-              {/* Left: User 3 Cards (with Direct SEE Overlay) + Status */}
-              <div className="flex items-center gap-2.5">
-                <div className="relative flex items-center gap-1">
-                  {user.hand.map((c) => (
-                    <PlayingCard
-                      key={c.id}
-                      card={c}
-                      isWild={!!jokerCard && c.rank === jokerCard.rank}
-                      faceDown={!user.seen && !showdownStage}
-                      size="md"
-                      animate={showdownStage === "REVEALING" ? "animate-deal" : ""}
-                      onClick={!user.seen && !showdownStage ? handleSeeCards : undefined}
-                    />
-                  ))}
-                  {!user.seen && !showdownStage && !user.packed && (
-                    <button
-                      onClick={handleSeeCards}
-                      className="absolute inset-0 m-auto h-7 w-20 rounded-full gk-btn-gold font-black text-[10px] inline-flex items-center justify-center gap-1 shadow-xl"
-                    >
-                      <Eye className="h-3 w-3" /> SEE
-                    </button>
-                  )}
-                </div>
-
-                <div className="text-[10px] sm:text-xs leading-tight">
+              {/* Zone 1 (Left): Profile, Status & Chips */}
+              <div className="flex items-center justify-between sm:justify-start gap-2 text-[10px] sm:text-xs leading-tight">
+                <div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-black text-white">{user.shortName}</span>
                     <span
@@ -868,30 +836,54 @@ export default function WinPattiGame({ game }) {
                     )}
                   </div>
                   <p className="text-amber-300 font-extrabold">{user.chips} chips</p>
-                  {userEval && (
-                    <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
-                      <Sparkles className="h-2.5 w-2.5" /> {userEval.label}
-                    </span>
+                </div>
+                {userEval && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                    <Sparkles className="h-2.5 w-2.5" /> {userEval.label}
+                  </span>
+                )}
+              </div>
+
+              {/* Zone 2 (CENTER): Prominent 3 Cards with SEE Overlay! */}
+              <div className="flex items-center justify-center">
+                <div className="relative flex items-center gap-1.5">
+                  {user.hand.map((c) => (
+                    <PlayingCard
+                      key={c.id}
+                      card={c}
+                      isWild={!!jokerCard && c.rank === jokerCard.rank}
+                      faceDown={!user.seen && !showdownStage}
+                      size="md"
+                      animate={showdownStage === "REVEALING" ? "animate-deal" : ""}
+                      onClick={!user.seen && !showdownStage ? handleSeeCards : undefined}
+                    />
+                  ))}
+                  {!user.seen && !showdownStage && !user.packed && (
+                    <button
+                      onClick={handleSeeCards}
+                      className="absolute inset-0 m-auto h-7 w-20 rounded-full gk-btn-gold font-black text-[10px] inline-flex items-center justify-center gap-1 shadow-xl z-20"
+                    >
+                      <Eye className="h-3 w-3" /> SEE
+                    </button>
                   )}
                 </div>
               </div>
 
-              {/* Right: Compact Action Buttons */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {/* Zone 3 (Right): Action Controls */}
+              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1">
                 <button
                   onClick={() => handleAction(0, "PACK")}
                   disabled={!isUserTurn}
-                  className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-3 py-1.5 text-[11px] font-black text-white"
+                  className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black text-white"
                 >
                   PACK
                 </button>
 
-                {/* 1x / 2x Chaal-Blind Stepper */}
                 <div className="inline-flex items-center rounded-lg bg-emerald-500/15 border border-emerald-400/40 p-[2px]">
                   <button
                     onClick={() => setRaiseDouble(false)}
                     disabled={!isUserTurn || !raiseDouble}
-                    className="h-7 w-6 rounded bg-black/40 text-white flex items-center justify-center disabled:opacity-25"
+                    className="h-7 w-5 rounded bg-black/40 text-white flex items-center justify-center disabled:opacity-25"
                     title="1x Stake"
                   >
                     <Minus className="h-3 w-3" />
@@ -899,9 +891,10 @@ export default function WinPattiGame({ game }) {
                   <button
                     onClick={() => handleAction(0, "CHAAL", raiseDouble)}
                     disabled={!isUserTurn}
-                    className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 text-[11px] font-black text-slate-950 mx-0.5"
+                    className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 text-[10px] sm:text-[11px] font-black text-slate-950 mx-0.5"
                   >
-                    {user.seen ? "CHAAL" : "BLIND"} {Math.min(user.chips, userPayAmount)}
+                    {user.seen ? "CHAAL" : "BLIND"}{" "}
+                    {Math.min(user.chips, userPayAmount)}
                     {raiseDouble ? " (2x)" : ""}
                   </button>
                   <button
@@ -911,7 +904,7 @@ export default function WinPattiGame({ game }) {
                       raiseDouble ||
                       currentStake >= activeMode.maxStake
                     }
-                    className="h-7 w-6 rounded bg-black/40 text-amber-300 flex items-center justify-center disabled:opacity-25"
+                    className="h-7 w-5 rounded bg-black/40 text-amber-300 flex items-center justify-center disabled:opacity-25"
                     title="2x Stake"
                   >
                     <Plus className="h-3 w-3" />
@@ -922,14 +915,9 @@ export default function WinPattiGame({ game }) {
                   <button
                     onClick={() => handleAction(0, "SIDESHOW")}
                     disabled={!isUserTurn || !canUserSideShow}
-                    title={
-                      canUserSideShow
-                        ? "Request Side Show with previous Seen player"
-                        : "Both you & previous player must be Seen"
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-30 px-2.5 py-1.5 text-[11px] font-black text-white"
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-30 px-2 py-1.5 text-[10px] font-black text-white"
                   >
-                    <Swords className="h-3 w-3" /> SIDE SHOW
+                    <Swords className="h-3 w-3" /> SIDE
                   </button>
                 )}
 
@@ -937,16 +925,11 @@ export default function WinPattiGame({ game }) {
                   <button
                     onClick={() => handleAction(0, "SHOW")}
                     disabled={!isUserTurn || !canUserShow}
-                    title={
-                      canUserShow
-                        ? "Call Showdown!"
-                        : "Opponent is Blind — wait until they See or Pot Limit"
-                    }
-                    className="rounded-lg gk-btn-primary disabled:opacity-35 px-3.5 py-1.5 text-[11px] font-black text-white"
+                    className="rounded-lg gk-btn-primary disabled:opacity-35 px-3 py-1.5 text-[10px] sm:text-[11px] font-black text-white"
                   >
                     {canUserShow
                       ? `SHOW (${user.seen ? currentStake * 2 : currentStake})`
-                      : "SHOW (Opp Blind)"}
+                      : "SHOW"}
                   </button>
                 )}
               </div>
