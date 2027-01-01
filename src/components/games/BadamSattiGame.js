@@ -6,6 +6,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import { SUIT_SYMBOLS, createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
@@ -86,7 +87,7 @@ export default function BadamSattiGame({ game }) {
   const [activeMode, setActiveMode] = useState(BADAM_MODES[0]);
   const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
-  const [phase, setPhase] = useState("PLAYING"); // PLAYING | ROUND_SUMMARY
+  const [phase, setPhase] = useState("PLAYING");
 
   const [hands, setHands] = useState([[], [], [], []]);
   const [board, setBoard] = useState({
@@ -154,6 +155,17 @@ export default function BadamSattiGame({ game }) {
     [deductCoins, playerName, dealRound]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const legalUserCards = useMemo(() => {
     if (setupOpen || result || phase !== "PLAYING" || turnIndex !== 0) return [];
     return getPlayableBadamCards(hands[0], board);
@@ -186,7 +198,6 @@ export default function BadamSattiGame({ game }) {
       setBoard(nextBoard);
       setHands(nextHands);
 
-      // Round Finished when any player empties their hand!
       if (nextHands[pIdx].length === 0) {
         const roundPts = nextHands.map((h) =>
           h.reduce((sum, c) => sum + BS_VAL[c.rank], 0)
@@ -231,9 +242,7 @@ export default function BadamSattiGame({ game }) {
 
           setResult({
             won: userWon,
-            title: userWon
-              ? "Badam Satti Champion!"
-              : `${ranked[0].name} Won`,
+            title: userWon ? "Badam Satti Champion!" : `${ranked[0].name} Won`,
             subtitle: userWon
               ? `Finished #1 in ${activeMode.name} (${nextTotals[0]} pts)!`
               : `Lowest total score won (${ranked[0].score}).`,
@@ -284,7 +293,6 @@ export default function BadamSattiGame({ game }) {
     [players]
   );
 
-  // Clean Decoupled React Timer
   const isUserClock =
     !setupOpen && !result && phase === "PLAYING" && turnIndex === 0;
 
@@ -302,7 +310,6 @@ export default function BadamSattiGame({ game }) {
     else handlePass(0);
   }, [isUserClock, turnTimer, legalUserCards, executePlay, handlePass]);
 
-  // Opponents Smart Sequence AI
   useEffect(() => {
     if (setupOpen || result || phase !== "PLAYING" || turnIndex === 0) return;
 
@@ -336,7 +343,7 @@ export default function BadamSattiGame({ game }) {
         subtitle={`${hands[pIdx]?.length || 0} cards`}
         badgeText={
           activeMode.rounds > 1 || activeMode.pointLimit > 0
-            ? `${totalPenaltyPts[pIdx]} pts`
+            ? `PTS ${totalPenaltyPts[pIdx]}`
             : ""
         }
         badgeTone="amber"
@@ -353,7 +360,8 @@ export default function BadamSattiGame({ game }) {
           : `R${round}/${activeMode.rounds} • Cards ${hands[0]?.length || 0}`
       }
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -399,7 +407,6 @@ export default function BadamSattiGame({ game }) {
               </button>
             </div>
           ) : (
-            /* Ultra-Compact 4-Suit Live Matrix (Fits Portrait & Landscape with ZERO Scroll!) */
             <div className="w-full max-w-md rounded-xl bg-black/55 border border-white/15 p-1.5 sm:p-2 space-y-1">
               {["hearts", "spades", "diamonds", "clubs"].map((suit) => {
                 const row = board[suit];
@@ -409,7 +416,6 @@ export default function BadamSattiGame({ game }) {
                     key={suit}
                     className="flex items-center gap-1 sm:gap-1.5 rounded-lg bg-black/40 border border-white/10 px-1.5 py-1"
                   >
-                    {/* Suit Crest */}
                     <span
                       className={`h-5 w-5 sm:h-6 sm:w-6 shrink-0 rounded bg-white flex items-center justify-center text-xs sm:text-sm font-black shadow ${
                         isRed ? "text-rose-600" : "text-slate-900"
@@ -418,7 +424,6 @@ export default function BadamSattiGame({ game }) {
                       {SUIT_SYMBOLS[suit]}
                     </span>
 
-                    {/* 13-Rank Live Track (A..K) */}
                     <div className="flex-1 grid grid-cols-13 gap-[2px]">
                       {ALL_VALS.map((v) => {
                         const placed = row && v >= row.low && v <= row.high;
