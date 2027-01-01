@@ -16,9 +16,15 @@ import {
   Minimize2,
   Smartphone,
   Smile,
+  Search,
+  Share2,
+  Plus,
 } from "lucide-react";
 import { useWallet } from "@/context/WalletContext";
 import { soundFX } from "@/lib/soundEngine";
+import PlayingCard from "@/components/PlayingCard";
+import RewardAdModal from "@/components/RewardAdModal";
+import ShareAndFriendsModal from "@/components/ShareAndFriendsModal";
 
 const QUICK_REACTIONS = ["🔥 Nice!", "👏 Well Played", "😎 Easy", "😂 Oops!", "⚡ Hurry!"];
 
@@ -29,15 +35,25 @@ export default function GameShell({
   headerExtra = null,
   result = null,
   onPlayAgain,
+  onSearchTable,
   children,
 }) {
   const { coins, soundMuted, toggleSound } = useWallet();
   const [showRules, setShowRules] = useState(false);
+  const [showAdModal, setShowAdModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLandscapeMode, setIsLandscapeMode] = useState(false);
   const [orientationTip, setOrientationTip] = useState("");
   const [showEmotes, setShowEmotes] = useState(false);
   const [activeToast, setActiveToast] = useState("");
+
+  // Tracks dismissed result object so Play Again / Search Table NEVER get stuck behind the modal
+  const [dismissedResultRef, setDismissedResultRef] = useState(null);
+
+  useEffect(() => {
+    if (!result) setDismissedResultRef(null);
+  }, [result]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -101,9 +117,7 @@ export default function GameShell({
       setOrientationTip("");
       return;
     }
-
     if (!isFullscreen) await enterFullscreen();
-
     let locked = false;
     if (screen.orientation && typeof screen.orientation.lock === "function") {
       try {
@@ -113,7 +127,6 @@ export default function GameShell({
         locked = false;
       }
     }
-
     setIsLandscapeMode(true);
     if (!locked) {
       setOrientationTip("Phone ko sideways (Landscape) rotate karein!");
@@ -128,11 +141,27 @@ export default function GameShell({
     setTimeout(() => setActiveToast(""), 1900);
   };
 
+  const handleSearchTableClick = () => {
+    soundFX.chipClick();
+    if (result) setDismissedResultRef(result);
+    if (typeof onSearchTable === "function") onSearchTable();
+    else if (typeof onPlayAgain === "function") onPlayAgain();
+  };
+
+  const handlePlayAgainClick = () => {
+    soundFX.chipClick();
+    if (result) setDismissedResultRef(result);
+    if (typeof onPlayAgain === "function") onPlayAgain();
+  };
+
+  const showResultOverlay = !!result && result !== dismissedResultRef;
+
   return (
     <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[#09050a] select-none">
-      {/* Ultra-Compact 36px Pro HUD */}
+      {/* Compact Pro Arena Top HUD */}
       <header className="shrink-0 z-30 border-b border-rose-500/25 bg-gradient-to-r from-[#1c0815] via-[#12060f] to-[#1c0815]">
         <div className="mx-auto max-w-7xl px-2 py-1 flex items-center justify-between gap-1.5">
+          {/* Left: Back + Game Title + Status */}
           <div className="flex items-center gap-1.5 min-w-0">
             <Link
               href="/"
@@ -160,12 +189,47 @@ export default function GameShell({
             </div>
           </div>
 
+          {/* Right HUD Controls */}
           <div className="flex items-center gap-1 shrink-0">
             {headerExtra}
 
-            <div className="flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 text-[10px] font-extrabold text-amber-300">
+            {/* Live Mid-Game Search Table Button (Yellow Box Spot!) */}
+            <button
+              onClick={handleSearchTableClick}
+              title="Search New Table / Switch Mode"
+              className="h-7 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-200 flex items-center gap-1 text-[9px] sm:text-[10px] font-black transition"
+            >
+              <Search className="h-3 w-3 text-emerald-300" />
+              <span className="hidden sm:inline">Search Table</span>
+            </button>
+
+            {/* Share / Friends Quick Button */}
+            <button
+              onClick={() => {
+                soundFX.chipClick();
+                setShowShareModal(true);
+              }}
+              title="Share & Play with Friends"
+              className="h-7 w-7 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-sky-200 flex items-center justify-center transition"
+            >
+              <Share2 className="h-3 w-3" />
+            </button>
+
+            {/* Coins Pill with Watch-Ad "+" Button */}
+            <div className="flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/45 pl-2 pr-0.5 py-0.5 text-[10px] font-extrabold text-amber-300">
               <Coins className="h-3 w-3 text-amber-400" />
               <span>{coins.toLocaleString()}</span>
+              <button
+                onClick={() => {
+                  soundFX.chipClick();
+                  setShowAdModal(true);
+                }}
+                title="Watch Ad for +1,500 Free Coins"
+                className="ml-0.5 h-5 px-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 inline-flex items-center gap-0.5 text-[8px] font-black"
+              >
+                <Plus className="h-2.5 w-2.5" />
+                <span className="hidden md:inline">AD</span>
+              </button>
             </div>
 
             <button
@@ -250,10 +314,22 @@ export default function GameShell({
         </div>
       )}
 
-      {/* Fixed-Viewport Full Table Stage (ZERO Vertical Scroll) */}
+      {/* Fixed-Viewport Table Stage */}
       <main className="gk-arena-stage flex-1 min-h-0 w-full mx-auto max-w-7xl px-1 sm:px-2 py-1 flex flex-col overflow-hidden">
         {children}
       </main>
+
+      {/* Watch Ad Modal */}
+      <RewardAdModal open={showAdModal} onClose={() => setShowAdModal(false)} />
+
+      {/* Share & Friends Modal */}
+      <ShareAndFriendsModal
+        open={showShareModal}
+        initialTab="share"
+        currentGameSlug={game.slug}
+        currentGameTitle={game.title}
+        onClose={() => setShowShareModal(false)}
+      />
 
       {/* How to Play Modal */}
       {showRules && (
@@ -296,56 +372,139 @@ export default function GameShell({
         </div>
       )}
 
-      {/* Landscape-Proof Result Overlay (Never Cuts Off Buttons!) */}
-      {result && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4">
-          <div className="w-full max-w-2xl rounded-2xl border border-amber-400/45 bg-gradient-to-b from-[#23101c] to-[#10070d] p-3.5 sm:p-5 shadow-2xl animate-deal max-h-[94dvh] overflow-y-auto no-scrollbar">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-              {/* Left Column: Trophy + Headline + Coins */}
-              <div className="flex flex-col items-center text-center">
+      {/* Upgraded Result Overlay (Top Winner Strip + Full Scoreboard/Showdown Cards + Lobby / Search Table / Play Again!) */}
+      {showResultOverlay && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 backdrop-blur-md p-2 sm:p-4">
+          <div className="w-full max-w-3xl rounded-2xl border border-amber-400/45 bg-gradient-to-b from-[#23101c] to-[#10070d] p-3 sm:p-4 shadow-2xl animate-deal max-h-[95dvh] flex flex-col gap-2.5 overflow-hidden">
+            {/* Compact Top Winner Banner */}
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div
-                  className={`flex h-11 w-11 sm:h-14 sm:w-14 items-center justify-center rounded-2xl shadow-lg ${
+                  className={`flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl shadow-lg ${
                     result.won
                       ? "bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950"
                       : "bg-gradient-to-br from-rose-600 to-red-900 text-white"
                   }`}
                 >
-                  <Trophy className="h-6 w-6 sm:h-8 sm:w-8" />
+                  <Trophy className="h-5 w-5 sm:h-6 sm:w-6" />
                 </div>
-
-                <h2 className="mt-2 text-base sm:text-xl font-black text-white">
-                  {result.title}
-                </h2>
-                <p className="mt-0.5 text-[11px] sm:text-xs text-slate-300">
-                  {result.subtitle}
-                </p>
-
-                {typeof result.coinDelta === "number" && (
-                  <div
-                    className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-black ${
-                      result.coinDelta >= 0
-                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                        : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                    }`}
-                  >
-                    <Coins className="h-3.5 w-3.5" />
-                    <span>
-                      {result.coinDelta >= 0
-                        ? `+${result.coinDelta} Gamerkie Coins`
-                        : `${result.coinDelta} Gamerkie Coins`}
-                    </span>
-                  </div>
-                )}
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm sm:text-lg font-black text-white leading-tight">
+                    {result.title}
+                  </h2>
+                  <p className="truncate text-[10px] sm:text-xs text-slate-300">
+                    {result.subtitle}
+                  </p>
+                </div>
               </div>
 
-              {/* Right Column: Scoreboard + Action Buttons */}
-              <div className="flex flex-col gap-2.5">
-                {result.scoreboard && result.scoreboard.length > 0 && (
+              {typeof result.coinDelta === "number" && (
+                <div
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] sm:text-xs font-black shrink-0 ${
+                    result.coinDelta >= 0
+                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                      : "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                  }`}
+                >
+                  <Coins className="h-3.5 w-3.5" />
+                  <span>
+                    {result.coinDelta >= 0
+                      ? `+${result.coinDelta} Coins`
+                      : `${result.coinDelta} Coins`}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Middle Scrollable Area: Showdown Cards (Rummy) OR Scoreboard */}
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1.5">
+              {result.showdownHands && result.showdownHands.length > 0 ? (
+                result.showdownHands.map((playerRow, idx) => (
+                  <div
+                    key={playerRow.id || idx}
+                    className={`rounded-xl border p-2 flex flex-col gap-1.5 ${
+                      playerRow.wonDeal
+                        ? "bg-emerald-950/55 border-emerald-400/50"
+                        : playerRow.isUser
+                        ? "bg-amber-500/15 border-amber-400/40"
+                        : "bg-black/45 border-white/10"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-black text-white truncate">
+                          #{idx + 1} {playerRow.name}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-[1px] text-[9px] font-black ${
+                            playerRow.wonDeal
+                              ? "bg-emerald-500 text-slate-950"
+                              : "bg-rose-500/25 text-rose-200 border border-rose-400/30"
+                          }`}
+                        >
+                          {playerRow.statusTag}
+                        </span>
+                      </div>
+                      <span
+                        className={`font-mono font-black shrink-0 ${
+                          playerRow.wonDeal ? "text-emerald-300" : "text-rose-300"
+                        }`}
+                      >
+                        {playerRow.pointsLabel}
+                      </span>
+                    </div>
+
+                    {/* Visual Arranged Card Groups */}
+                    <div className="flex flex-nowrap items-end gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                      {(playerRow.groups || []).map((grp, gIdx) => (
+                        <div
+                          key={gIdx}
+                          className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-black/40 px-1 py-0.5 border border-white/10"
+                        >
+                          <span
+                            className={`rounded px-1 text-[7px] font-black leading-tight ${
+                              grp.type === "PURE"
+                                ? "bg-emerald-500 text-slate-950"
+                                : grp.type === "SEQ"
+                                ? "bg-sky-400 text-slate-950"
+                                : grp.type === "SET"
+                                ? "bg-violet-400 text-slate-950"
+                                : "bg-rose-900/80 text-rose-200"
+                            }`}
+                          >
+                            {grp.type === "PURE"
+                              ? "PURE"
+                              : grp.type === "SEQ"
+                              ? "SEQ"
+                              : grp.type === "SET"
+                              ? "SET"
+                              : "PTS"}
+                          </span>
+                          <div className="flex items-center -space-x-2">
+                            {grp.cards.map((c) => (
+                              <PlayingCard
+                                key={c.id}
+                                card={c}
+                                isWild={
+                                  !!result.wildRank && c.rank === result.wildRank
+                                }
+                                size="xs"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                result.scoreboard &&
+                result.scoreboard.length > 0 && (
                   <div className="rounded-xl bg-black/45 border border-white/10 p-2 text-left space-y-1">
                     {result.scoreboard.map((row, idx) => (
                       <div
                         key={idx}
-                        className={`flex items-center justify-between rounded-lg px-2 py-1 text-[11px] ${
+                        className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs ${
                           row.isUser
                             ? "bg-amber-500/20 text-amber-200 font-bold"
                             : "text-slate-300"
@@ -360,25 +519,33 @@ export default function GameShell({
                       </div>
                     ))}
                   </div>
-                )}
+                )
+              )}
+            </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <Link
-                    href="/"
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2 text-xs font-black text-slate-200 hover:bg-white/10"
-                  >
-                    <Home className="h-3.5 w-3.5" />
-                    Lobby
-                  </Link>
-                  <button
-                    onClick={onPlayAgain}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl gk-btn-primary py-2 text-xs font-black text-white"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Play Again
-                  </button>
-                </div>
-              </div>
+            {/* Bottom 3 Action Buttons: Lobby | Search Table | Play Again */}
+            <div className="shrink-0 grid grid-cols-3 gap-2 pt-1 border-t border-white/10">
+              <Link
+                href="/"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 py-2 text-xs font-black text-slate-200 hover:bg-white/10"
+              >
+                <Home className="h-3.5 w-3.5" />
+                Lobby
+              </Link>
+              <button
+                onClick={handleSearchTableClick}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 py-2 text-xs font-black text-slate-950"
+              >
+                <Search className="h-3.5 w-3.5" />
+                Search Table
+              </button>
+              <button
+                onClick={handlePlayAgainClick}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl gk-btn-primary py-2 text-xs font-black text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Play Again
+              </button>
             </div>
           </div>
         </div>
