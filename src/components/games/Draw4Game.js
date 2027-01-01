@@ -13,6 +13,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import { shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
@@ -165,6 +166,17 @@ export default function Draw4Game({ game }) {
     [deductCoins, playerName]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const drawCardsSafely = (count, currDraw, currDiscard) => {
     let dPile = [...currDraw];
     let disPile = [...currDiscard];
@@ -180,7 +192,6 @@ export default function Draw4Game({ game }) {
     return { drawn, nextDraw: dPile, nextDiscard: disPile };
   };
 
-  // Catch Opponent Who Forgot to Call LAST!
   const handleCatchOpponent = () => {
     if (vulnerableOppIdx === null || result) return;
     const victim = vulnerableOppIdx;
@@ -193,11 +204,10 @@ export default function Draw4Game({ game }) {
     );
     setVulnerableOppIdx(null);
     setStatusText(
-      `CAUGHT! ${players[victim]?.shortName} forgot LAST CARD & drew +2 penalty cards!`
+      `CAUGHT! ${players[victim]?.shortName} forgot LAST CARD & drew +2!`
     );
   };
 
-  // Accept Pending +2 / +4 Stack Penalty
   const handleAcceptStackPenalty = useCallback(
     (pIdx) => {
       if (pendingStack.count <= 0) return;
@@ -267,7 +277,6 @@ export default function Draw4Game({ game }) {
       let nextDiscard = [...discardPile, card];
       let extraNote = "";
 
-      // User forgot LAST CARD check
       if (pIdx === 0 && nextHands[0].length === 1 && !calledLastCard) {
         const pen = drawCardsSafely(2, nextDraw, nextDiscard);
         nextDraw = pen.nextDraw;
@@ -278,14 +287,12 @@ export default function Draw4Game({ game }) {
       }
       if (pIdx === 0) setCalledLastCard(false);
 
-      // Opponent LAST CARD vulnerability check (35% chance rival forgets!)
       if (pIdx !== 0 && nextHands[pIdx].length === 1 && Math.random() < 0.38) {
         setVulnerableOppIdx(pIdx);
       } else {
         setVulnerableOppIdx(null);
       }
 
-      // Immediate Win Check
       if (nextHands[pIdx].length === 0) {
         setHands(nextHands);
         setDiscardPile(nextDiscard);
@@ -317,7 +324,6 @@ export default function Draw4Game({ game }) {
         return;
       }
 
-      // Classic mode immediate +2 / +4
       if (immediatePenalty > 0) {
         const victimIdx = (pIdx + nextDir + 4) % 4;
         const pulled = drawCardsSafely(immediatePenalty, nextDraw, nextDiscard);
@@ -425,7 +431,6 @@ export default function Draw4Game({ game }) {
     handleAcceptStackPenalty,
   ]);
 
-  // Clean React User Turn Timer
   const isUserClock =
     !setupOpen && !result && turnIndex === 0 && !pendingWildCard;
 
@@ -448,7 +453,6 @@ export default function Draw4Game({ game }) {
     }
   }, [isUserClock, turnTimer, drawnPlayableCard, direction, handleUserDraw]);
 
-  // Opponents Turn Loop
   useEffect(() => {
     if (setupOpen || result || turnIndex === 0 || pendingWildCard) return;
 
@@ -545,7 +549,8 @@ export default function Draw4Game({ game }) {
       statusText={statusText}
       roundLabel={`${activeMode.name} • ${activeColor.toUpperCase()}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -562,7 +567,6 @@ export default function Draw4Game({ game }) {
         rightSeat={renderOppSeat(players[3], 3, "right")}
         center={
           <div className="flex flex-col items-center gap-1.5">
-            {/* Active Color + Direction + Pending Stack */}
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               <span
                 className={`rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase ${COLOR_BADGES[activeColor]}`}
@@ -587,7 +591,6 @@ export default function Draw4Game({ game }) {
               )}
             </div>
 
-            {/* Draw & Discard Center Piles */}
             <div className="flex items-center justify-center gap-5">
               <div className="flex flex-col items-center gap-0.5">
                 <span className="text-[9px] font-bold text-slate-300">
@@ -613,7 +616,6 @@ export default function Draw4Game({ game }) {
               </div>
             </div>
 
-            {/* Catch Opponent Button */}
             {vulnerableOppIdx !== null && (
               <button
                 onClick={handleCatchOpponent}
@@ -624,7 +626,6 @@ export default function Draw4Game({ game }) {
               </button>
             )}
 
-            {/* Draw-and-Play Instant Prompt */}
             {drawnPlayableCard && !pendingWildCard && (
               <div className="rounded-xl bg-black/88 border border-emerald-400 px-3 py-1.5 flex items-center gap-2 animate-deal">
                 <span className="text-[10px] font-bold text-emerald-300">
@@ -654,7 +655,6 @@ export default function Draw4Game({ game }) {
               </div>
             )}
 
-            {/* Wild Color Picker */}
             {pendingWildCard && (
               <div className="rounded-xl bg-black/92 border border-amber-400 p-2 text-center animate-deal">
                 <p className="text-[10px] font-black text-amber-300 mb-1.5">
@@ -730,7 +730,6 @@ export default function Draw4Game({ game }) {
               </div>
             </div>
 
-            {/* Single-Line Hand Fan */}
             <div className="gk-hand-row">
               {(hands[0] || []).map((card) => {
                 const valid =
