@@ -6,6 +6,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   SUITS,
@@ -88,7 +89,6 @@ export default function Game325({ game }) {
   const [activeMode, setActiveMode] = useState(GAME325_MODES[0]);
   const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
-  // phase: PICK_TRUMP | EXCHANGE_PULL | EXCHANGE_RETURN | PLAYING | SUMMARY
   const [phase, setPhase] = useState("PICK_TRUMP");
   const [pendingDeck, setPendingDeck] = useState([]);
   const [hands, setHands] = useState([[], [], []]);
@@ -97,7 +97,6 @@ export default function Game325({ game }) {
   const [tricksWon, setTricksWon] = useState([0, 0, 0]);
   const [totalPoints, setTotalPoints] = useState([0, 0, 0]);
 
-  // Authentic Card Pull & Return Exchange State
   const [carryDeltas, setCarryDeltas] = useState([0, 0, 0]);
   const [userPullQueue, setUserPullQueue] = useState([]);
   const [activeReturnTarget, setActiveReturnTarget] = useState(null);
@@ -130,7 +129,6 @@ export default function Game325({ game }) {
           const [pulled] = loserHand.splice(randIdx, 1);
           workingHands[winnerIdx].push(pulled);
 
-          // AI cannot return the exact card it just pulled!
           const returnable = workingHands[winnerIdx].filter(
             (c) => c.id !== pulled.id
           );
@@ -260,6 +258,17 @@ export default function Game325({ game }) {
     [deductCoins, playerName, startRound]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(2);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const handleUserPickTrump = (suit) => {
     soundFX.chipClick();
     const fullHands = [
@@ -272,7 +281,6 @@ export default function Game325({ game }) {
     runCardExchangesAndStartPlay(fullHands, suit, 0, carryDeltas, players);
   };
 
-  // Interactive Pull (Shows ALL opponent cards — up to 10!)
   const handleUserPullFromOpp = (oppCardIdx) => {
     if (phase !== "EXCHANGE_PULL" || userPullQueue.length === 0) return;
     const targetOppIdx = userPullQueue[0];
@@ -296,11 +304,10 @@ export default function Game325({ game }) {
     setJustPulledCardId(pulled.id);
     setPhase("EXCHANGE_RETURN");
     setStatusText(
-      `Pulled ${pulled.rank}${SUIT_SYMBOLS[pulled.suit]}! Tap any OTHER card to return (cannot return pulled card).`
+      `Pulled ${pulled.rank}${SUIT_SYMBOLS[pulled.suit]}! Tap any OTHER card to return.`
     );
   };
 
-  // Interactive Return (Enforces Same-Card Return Block!)
   const handleUserReturnCard = (card) => {
     if (phase !== "EXCHANGE_RETURN" || activeReturnTarget === null) return;
     if (card.id === justPulledCardId) {
@@ -379,7 +386,6 @@ export default function Game325({ game }) {
     });
   }, []);
 
-  // Clean Decoupled React Timer
   const isUserClock =
     !setupOpen && !result && phase === "PLAYING" && !resolving && turnIndex === 0;
 
@@ -396,7 +402,6 @@ export default function Game325({ game }) {
     if (legalCards.length > 0) playCard(0, legalCards[0]);
   }, [isUserClock, turnTimer, legalCards, playCard]);
 
-  // Resolve 3-Card Trick
   useEffect(() => {
     if (!resolving || trickCards.length !== 3) return;
     const winnerIdx = determineTrickWinner(trickCards, trumpSuit).playerIndex;
@@ -476,7 +481,6 @@ export default function Game325({ game }) {
     recordMatch,
   ]);
 
-  // Opponents Tactical Play
   useEffect(() => {
     if (setupOpen || result || phase !== "PLAYING" || resolving || turnIndex === 0) {
       return;
@@ -513,7 +517,17 @@ export default function Game325({ game }) {
     }, 640);
 
     return () => clearTimeout(timer);
-  }, [setupOpen, result, phase, resolving, turnIndex, hands, trickCards, trumpSuit, playCard]);
+  }, [
+    setupOpen,
+    result,
+    phase,
+    resolving,
+    turnIndex,
+    hands,
+    trickCards,
+    trumpSuit,
+    playCard,
+  ]);
 
   const cardFor = (idx) => trickCards.find((t) => t.playerIndex === idx)?.card;
   const pullTargetIdx =
@@ -529,8 +543,10 @@ export default function Game325({ game }) {
         align={align}
         active={phase === "PLAYING" && turnIndex === pIdx && !resolving}
         isDealer={targets[pIdx] === 5}
-        subtitle={`Won ${tricksWon[pIdx]}/${targets[pIdx]}`}
-        badgeText={`Net ${totalPoints[pIdx] >= 0 ? `+${totalPoints[pIdx]}` : totalPoints[pIdx]}`}
+        subtitle={`Target: ${targets[pIdx]} • Won: ${tricksWon[pIdx]}`}
+        badgeText={`TARGET ${targets[pIdx]} • NET ${
+          totalPoints[pIdx] >= 0 ? `+${totalPoints[pIdx]}` : totalPoints[pIdx]
+        }`}
         badgeTone={targets[pIdx] === 5 ? "amber" : "emerald"}
       />
     ) : null;
@@ -541,7 +557,8 @@ export default function Game325({ game }) {
       statusText={statusText}
       roundLabel={`R${round}/${activeMode.rounds} • Hukum ${SUIT_SYMBOLS[trumpSuit]}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
       headerExtra={
         lastTrick.length === 3 ? (
           <button
@@ -628,7 +645,8 @@ export default function Game325({ game }) {
             ) : phase === "EXCHANGE_PULL" && pullTargetOpp ? (
               <div className="w-full max-w-md rounded-2xl bg-black/90 border-2 border-emerald-400 p-2.5 text-center animate-deal">
                 <p className="inline-flex items-center gap-1 text-emerald-300 text-[11px] font-black">
-                  <Hand className="h-3.5 w-3.5" /> Pull 1 of {pullCardCount} cards from {pullTargetOpp.shortName} ({userPullQueue.length} left)
+                  <Hand className="h-3.5 w-3.5" /> Pull 1 of {pullCardCount} cards from{" "}
+                  {pullTargetOpp.shortName} ({userPullQueue.length} left)
                 </p>
                 <div className="mt-2 flex items-center justify-center -space-x-2 overflow-x-auto no-scrollbar py-1">
                   {Array.from({ length: pullCardCount }).map((_, cIdx) => (
@@ -689,7 +707,6 @@ export default function Game325({ game }) {
                 </button>
               </div>
             ) : (
-              /* 3-Player Center Trick Area */
               <div className="grid grid-cols-3 items-center justify-items-center gap-3 sm:gap-5">
                 <div className="flex flex-col items-center gap-0.5">
                   <span className="text-[8px] text-slate-300">{players[1]?.shortName}</span>
@@ -741,6 +758,9 @@ export default function Game325({ game }) {
                 <span className="font-black text-white inline-flex items-center gap-1">
                   {playerName}
                   {targets[0] === 5 && <Crown className="h-3 w-3 text-amber-400" />}
+                </span>
+                <span className="rounded-full bg-amber-400/20 border border-amber-400/50 px-2 py-[1px] text-[9px] font-black text-amber-300">
+                  TARGET: {targets[0]}
                 </span>
                 {isUserClock && (
                   <span
