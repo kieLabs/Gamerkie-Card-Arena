@@ -14,6 +14,7 @@ import {
 import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import { createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
@@ -121,6 +122,18 @@ export default function Puzzle21Game({ game }) {
     [deductCoins]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps =
+      activeMode.opponents > 0 ? pickLiveOpponents(activeMode.opponents) : [];
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const finishMatch = useCallback(
     (finalUserScore, finalRivalScore, reason, clearedAll = false) => {
       if (result) return;
@@ -164,7 +177,6 @@ export default function Puzzle21Game({ game }) {
     [result, activeMode, rival, playerName, recordMatch]
   );
 
-  // Clean Decoupled Countdown & Realistic Rival Pacing
   useEffect(() => {
     if (setupOpen || result) return;
     const interval = setInterval(() => {
@@ -172,8 +184,8 @@ export default function Puzzle21Game({ game }) {
       if (activeMode.opponents > 0) {
         setRivalScore((rs) => {
           const r = Math.random();
-          if (r < 0.16) return rs + 240; // Rival clears a 21
-          if (r < 0.34) return rs + 55; // Rival stacks cards
+          if (r < 0.16) return rs + 240;
+          if (r < 0.34) return rs + 55;
           return rs;
         });
       }
@@ -187,7 +199,6 @@ export default function Puzzle21Game({ game }) {
     }
   }, [timeLeft, setupOpen, result, score, rivalScore, finishMatch]);
 
-  // Save complete atomic snapshot (INCLUDING holdCard!)
   const pushUndoSnapshot = () => {
     setUndoStack((prev) => [
       ...prev.slice(-5),
@@ -202,7 +213,6 @@ export default function Puzzle21Game({ game }) {
     ]);
   };
 
-  // Fixed HOLD / SWAP (Saves Undo Snapshot too!)
   const handleHoldSwap = () => {
     if (setupOpen || result || deck.length === 0) return;
     if (!holdCard && deck.length <= 1) return;
@@ -222,7 +232,6 @@ export default function Puzzle21Game({ game }) {
     }
   };
 
-  // Fixed Undo (Restores holdCard + deck + columns + busts cleanly)
   const handleUndo = () => {
     if (undosLeft <= 0 || undoStack.length === 0 || result) return;
     const snap = undoStack[undoStack.length - 1];
@@ -329,7 +338,8 @@ export default function Puzzle21Game({ game }) {
       statusText={feedback}
       roundLabel={`${mins}:${secs} • Left ${cardsRemaining}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -339,9 +349,7 @@ export default function Puzzle21Game({ game }) {
         />
       )}
 
-      {/* Fixed-Viewport Zero-Scroll Board */}
       <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-blue p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
-        {/* Ultra-Compact Top HUD Bar */}
         <div className="shrink-0 grid grid-cols-3 gap-1.5 text-[10px] sm:text-xs">
           <div className="rounded-xl bg-black/55 border border-amber-400/40 px-2 py-1 flex items-center justify-between">
             <span className="truncate font-bold text-amber-300">{playerName}</span>
@@ -382,7 +390,6 @@ export default function Puzzle21Game({ game }) {
           </div>
         </div>
 
-        {/* 5 Playable Columns (Dynamic Tight Overlap — Never Overflows!) */}
         <div className="flex-1 min-h-0 grid grid-cols-5 gap-1 sm:gap-2 overflow-hidden">
           {columns.map((col, idx) => {
             const total = calcColumn21Total(col);
@@ -425,36 +432,37 @@ export default function Puzzle21Game({ game }) {
           })}
         </div>
 
-        {/* Compact Bottom Dock: Active Card + HOLD/SWAP + Controls */}
-        <div className="shrink-0 rounded-xl bg-black/65 border border-white/15 px-2.5 py-1.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 sm:gap-4">
-            {/* Active Playing Card */}
-            <div className="flex items-center gap-1.5">
-              <div className="flex flex-col items-center">
-                <span className="text-[7px] sm:text-[8px] font-black text-amber-300">
-                  ACTIVE
-                </span>
-                {activeCard ? (
-                  <PlayingCard card={activeCard} size="md" animate="animate-deal" />
-                ) : (
-                  <div className="gk-card-md rounded-md border border-white/15" />
-                )}
-              </div>
+        {/* 3-Zone Balanced Bottom Dock: Stats Left | CENTER CARDS | Undo & Finish Right */}
+        <div className="shrink-0 rounded-xl bg-black/70 border border-white/15 px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-1.5">
+          <div className="flex items-center justify-between sm:justify-start gap-2 text-[10px]">
+            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 font-black text-amber-300">
+              <Flame className="h-3 w-3" /> Streak {streak}x
+            </span>
+            <span className="inline-flex items-center gap-0.5 text-slate-300 font-bold">
+              <Zap className="h-3 w-3 text-sky-400" /> {cardsRemaining} left
+            </span>
+          </div>
 
-              {/* Next Card Preview */}
-              {nextPreview && (
-                <div className="hidden xs:flex flex-col items-center opacity-70">
-                  <span className="text-[7px] font-bold text-slate-400">NEXT</span>
-                  <PlayingCard card={nextPreview} size="xs" />
-                </div>
+          {/* CENTER: Active + Next + HOLD/SWAP Cards */}
+          <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-col items-center">
+              <span className="text-[7px] font-black text-amber-300">ACTIVE</span>
+              {activeCard ? (
+                <PlayingCard card={activeCard} size="md" animate="animate-deal" />
+              ) : (
+                <div className="gk-card-md rounded-md border border-white/15" />
               )}
             </div>
 
-            {/* HOLD / SWAP Slot */}
+            {nextPreview && (
+              <div className="flex flex-col items-center opacity-75">
+                <span className="text-[7px] font-bold text-slate-400">NEXT</span>
+                <PlayingCard card={nextPreview} size="xs" />
+              </div>
+            )}
+
             <div className="flex flex-col items-center">
-              <span className="text-[7px] sm:text-[8px] font-black text-sky-300">
-                HOLD/SWAP
-              </span>
+              <span className="text-[7px] font-black text-sky-300">HOLD/SWAP</span>
               {holdCard ? (
                 <PlayingCard
                   card={holdCard}
@@ -477,32 +485,20 @@ export default function Puzzle21Game({ game }) {
             </div>
           </div>
 
-          {/* Right: Streak + Deck Count + Undo + Finish */}
-          <div className="flex flex-col items-end gap-1">
-            <div className="flex items-center gap-2 text-[10px]">
-              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-[1px] font-black text-amber-300">
-                <Flame className="h-3 w-3" /> {streak}x
-              </span>
-              <span className="inline-flex items-center gap-0.5 text-slate-300 font-bold">
-                <Zap className="h-3 w-3 text-sky-400" /> {cardsRemaining}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleUndo}
-                disabled={undosLeft <= 0 || undoStack.length === 0}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 border border-white/15 px-2.5 py-1 text-[10px] font-bold text-white"
-              >
-                <RotateCcw className="h-3 w-3" /> Undo ({undosLeft})
-              </button>
-              <button
-                onClick={() => finishMatch(score, rivalScore, "Submitted Score")}
-                className="inline-flex items-center gap-1 rounded-lg gk-btn-gold px-3 py-1 text-[10px] font-black"
-              >
-                <Flag className="h-3 w-3" /> Finish
-              </button>
-            </div>
+          <div className="flex items-center justify-center sm:justify-end gap-1.5">
+            <button
+              onClick={handleUndo}
+              disabled={undosLeft <= 0 || undoStack.length === 0}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 border border-white/15 px-2.5 py-1.5 text-[10px] font-bold text-white"
+            >
+              <RotateCcw className="h-3 w-3" /> Undo ({undosLeft})
+            </button>
+            <button
+              onClick={() => finishMatch(score, rivalScore, "Submitted Score")}
+              className="inline-flex items-center gap-1 rounded-lg gk-btn-gold px-3 py-1.5 text-[10px] font-black"
+            >
+              <Flag className="h-3 w-3" /> Finish
+            </button>
           </div>
         </div>
       </div>
