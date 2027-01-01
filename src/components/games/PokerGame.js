@@ -12,6 +12,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeck,
@@ -213,6 +214,17 @@ export default function PokerGame({ game }) {
     [deductCoins, playerName, dealNewHand]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(activeMode.opponents || 3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const evaluateSeat = useCallback(
     (seat, board) => {
       if (activeMode.id === "omaha") return evaluateOmahaBest(seat.hand, board);
@@ -233,7 +245,6 @@ export default function PokerGame({ game }) {
     return evaluateSeat(u, community).label;
   }, [seats, community, evaluateSeat]);
 
-  // Showdown with TRUE SPLIT POT Support!
   const concludeHand = useCallback(
     (currSeats, currBoard, currPot) => {
       const contenders = currSeats.filter((s) => !s.folded);
@@ -277,7 +288,9 @@ export default function PokerGame({ game }) {
 
       const winnerText =
         winners.length > 1
-          ? `Split Pot: ${winners.map((w) => (w.isUser ? "You" : w.shortName)).join(" & ")}`
+          ? `Split Pot: ${winners
+              .map((w) => (w.isUser ? "You" : w.shortName))
+              .join(" & ")}`
           : winners[0].isUser
           ? "You"
           : winners[0].shortName;
@@ -316,7 +329,6 @@ export default function PokerGame({ game }) {
     [evaluateSeat, activeMode]
   );
 
-  // Auto-open Final Result after 3.4s Showdown reveal
   useEffect(() => {
     if (!pendingFinal || result) return;
     const t = setTimeout(() => {
@@ -444,7 +456,11 @@ export default function PokerGame({ game }) {
             allIn: s.chips - pay === 0,
             acted: true,
             lastAction:
-              pay === 0 ? "Check" : s.chips - pay === 0 ? "All-In" : `Call ${pay}`,
+              pay === 0
+                ? "Check"
+                : s.chips - pay === 0
+                ? "All-In"
+                : `Call ${pay}`,
           };
         }
         if (type === "RAISE") {
@@ -484,7 +500,9 @@ export default function PokerGame({ game }) {
       const finalSeats =
         nextBet > currentBet
           ? updatedSeats.map((s, idx) =>
-              idx === seatIdx || s.folded || s.allIn ? s : { ...s, acted: false }
+              idx === seatIdx || s.folded || s.allIn
+                ? s
+                : { ...s, acted: false }
             )
           : updatedSeats;
 
@@ -493,7 +511,6 @@ export default function PokerGame({ game }) {
     [seats, pot, currentBet, activeMode.bb, advanceAfterAction]
   );
 
-  // Clean React User Turn Timer
   const isUserTurn =
     !setupOpen &&
     !result &&
@@ -517,7 +534,6 @@ export default function PokerGame({ game }) {
     performAction(0, toCall === 0 ? "CALL" : "FOLD");
   }, [isUserTurn, turnTimer, currentBet, seats, performAction]);
 
-  // Fixed Pre-Flop & Post-Flop Opponent AI
   useEffect(() => {
     if (
       setupOpen ||
@@ -535,7 +551,7 @@ export default function PokerGame({ game }) {
       const roll = Math.random();
 
       if (street === "PREFLOP") {
-        const pf = evaluatePreFlopStrength(actor.hand); // 0 - 100 accurate scale
+        const pf = evaluatePreFlopStrength(actor.hand);
         if (toCall === 0) {
           if (pf >= 68 && actor.chips > activeMode.bb * 2 && roll > 0.35) {
             performAction(turnIndex, "RAISE", activeMode.bb * 2);
@@ -554,7 +570,6 @@ export default function PokerGame({ game }) {
         return;
       }
 
-      // Post-Flop Rank (0 = High Card, 1 = Pair, 2 = Two Pair, 3+ = Trips/Straight/Flush...)
       const ev = evaluateSeat(actor, community);
       if (toCall === 0) {
         if (ev.rank >= 2 && actor.chips > activeMode.bb * 2 && roll > 0.35) {
@@ -590,8 +605,13 @@ export default function PokerGame({ game }) {
 
   const userSeat = seats[0];
   const userToCall = userSeat ? Math.max(0, currentBet - userSeat.bet) : 0;
-  const maxUserRaise = userSeat ? Math.max(activeMode.bb, userSeat.chips - userToCall) : activeMode.bb;
-  const clampedRaise = Math.min(maxUserRaise, Math.max(activeMode.bb, raiseAmount));
+  const maxUserRaise = userSeat
+    ? Math.max(activeMode.bb, userSeat.chips - userToCall)
+    : activeMode.bb;
+  const clampedRaise = Math.min(
+    maxUserRaise,
+    Math.max(activeMode.bb, raiseAmount)
+  );
 
   const renderOppSeat = (opp, seatIdx, align) => {
     if (!opp) return null;
@@ -627,11 +647,14 @@ export default function PokerGame({ game }) {
     );
   };
 
-  // Seat Mapping: 4-Max uses Left(1), Top(2), Right(3); 3-Max uses Left(1), Right(2)
   const isThreeMax = seats.length === 3;
   const leftSeatNode = renderOppSeat(seats[1], 1, "left");
   const topSeatNode = isThreeMax ? null : renderOppSeat(seats[2], 2, "center");
-  const rightSeatNode = renderOppSeat(isThreeMax ? seats[2] : seats[3], isThreeMax ? 2 : 3, "right");
+  const rightSeatNode = renderOppSeat(
+    isThreeMax ? seats[2] : seats[3],
+    isThreeMax ? 2 : 3,
+    "right"
+  );
 
   return (
     <GameShell
@@ -639,7 +662,8 @@ export default function PokerGame({ game }) {
       statusText={statusText}
       roundLabel={`#${handNumber} • ${activeMode.name}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -656,7 +680,6 @@ export default function PokerGame({ game }) {
         rightSeat={rightSeatNode}
         center={
           <div className="flex flex-col items-center gap-1.5">
-            {/* Compact Pot + Street Pill */}
             <div className="inline-flex items-center gap-1.5 rounded-full bg-black/70 border border-amber-400/60 px-3 py-0.5 text-[11px] sm:text-xs font-black text-amber-300 shadow">
               <Coins className="h-3.5 w-3.5 text-amber-400" />
               <span>POT {pot}</span>
@@ -665,7 +688,6 @@ export default function PokerGame({ game }) {
               </span>
             </div>
 
-            {/* 5 Community Cards */}
             <div className="flex items-center justify-center gap-1 sm:gap-2">
               {Array.from({ length: 5 }).map((_, i) =>
                 community[i] ? (
@@ -684,9 +706,8 @@ export default function PokerGame({ game }) {
               )}
             </div>
 
-            {/* Showdown / Next Hand Bar */}
             {handBanner && (
-              <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/85 border border-amber-400 px-3 py-1 animate-deal">
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/88 border border-amber-400 px-3 py-1 animate-deal">
                 <span className="inline-flex items-center gap-1 text-[10px] sm:text-xs font-black text-amber-200">
                   <Trophy className="h-3.5 w-3.5 text-amber-400" />
                   {handBanner.headline}
@@ -725,8 +746,9 @@ export default function PokerGame({ game }) {
         }
         bottomDock={
           userSeat ? (
+            /* 3-Zone Pro Landscape Dock: Profile Left | CENTER CARDS (Green Box!) | Actions Right */
             <div
-              className={`rounded-2xl bg-black/70 border px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 ${
+              className={`rounded-2xl bg-black/72 border px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-1.5 ${
                 street === "SHOWDOWN" && handBanner?.winnerIds?.has("user")
                   ? "border-amber-400 ring-1 ring-amber-400"
                   : isUserTurn
@@ -734,19 +756,9 @@ export default function PokerGame({ game }) {
                   : "border-white/15"
               }`}
             >
-              {/* Left: User Hole Cards + Info */}
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center -space-x-2">
-                  {(userSeat.hand || []).map((c) => (
-                    <PlayingCard
-                      key={c.id}
-                      card={c}
-                      size={activeMode.id === "omaha" ? "sm" : "md"}
-                      animate="animate-deal"
-                    />
-                  ))}
-                </div>
-                <div className="text-[10px] sm:text-xs leading-tight">
+              {/* Zone 1 (Left): Profile, Chips & Live Hand Strength */}
+              <div className="flex items-center justify-between sm:justify-start gap-2 text-[10px] sm:text-xs leading-tight">
+                <div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-black text-white">{userSeat.shortName}</span>
                     {dealerIdx === 0 && (
@@ -769,16 +781,28 @@ export default function PokerGame({ game }) {
                   <p className="text-amber-300 font-extrabold">
                     {userSeat.chips} chips
                   </p>
-                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
-                    <Sparkles className="h-2.5 w-2.5" /> {userBestHand}
-                  </span>
                 </div>
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                  <Sparkles className="h-2.5 w-2.5" /> {userBestHand}
+                </span>
               </div>
 
-              {/* Right: Custom Raise Slider + Action Buttons */}
+              {/* Zone 2 (CENTER): Prominent Player Hole Cards! */}
+              <div className="flex items-center justify-center gap-1.5">
+                {(userSeat.hand || []).map((c) => (
+                  <PlayingCard
+                    key={c.id}
+                    card={c}
+                    size={activeMode.id === "omaha" ? "sm" : "md"}
+                    animate="animate-deal"
+                  />
+                ))}
+              </div>
+
+              {/* Zone 3 (Right): Raise Slider + Action Buttons */}
               <div className="flex flex-col items-center sm:items-end gap-1">
                 {isUserTurn && userSeat.chips > userToCall + activeMode.bb && (
-                  <div className="flex items-center gap-2 text-[10px]">
+                  <div className="flex items-center gap-1.5 text-[10px]">
                     <span className="text-slate-300 font-bold">Raise:</span>
                     <input
                       type="range"
@@ -787,26 +811,26 @@ export default function PokerGame({ game }) {
                       step={activeMode.bb}
                       value={clampedRaise}
                       onChange={(e) => setRaiseAmount(Number(e.target.value))}
-                      className="w-24 sm:w-32 accent-amber-400 h-1.5 cursor-pointer"
+                      className="w-24 sm:w-28 accent-amber-400 h-1.5 cursor-pointer"
                     />
-                    <span className="font-mono font-black text-amber-300 min-w-[36px]">
+                    <span className="font-mono font-black text-amber-300">
                       +{clampedRaise}
                     </span>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1">
                   <button
                     onClick={() => performAction(0, "FOLD")}
                     disabled={!isUserTurn}
-                    className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-3 py-1.5 text-[11px] font-black text-white"
+                    className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black text-white"
                   >
                     Fold
                   </button>
                   <button
                     onClick={() => performAction(0, "CALL")}
                     disabled={!isUserTurn}
-                    className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 px-3.5 py-1.5 text-[11px] font-black text-slate-950"
+                    className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 px-3 py-1.5 text-[10px] sm:text-[11px] font-black text-slate-950"
                   >
                     {userToCall === 0
                       ? "Check"
@@ -815,14 +839,14 @@ export default function PokerGame({ game }) {
                   <button
                     onClick={() => performAction(0, "RAISE", clampedRaise)}
                     disabled={!isUserTurn || userSeat.chips <= userToCall}
-                    className="rounded-lg gk-btn-gold disabled:opacity-30 px-3 py-1.5 text-[11px] font-black"
+                    className="rounded-lg gk-btn-gold disabled:opacity-30 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black"
                   >
                     Raise +{clampedRaise}
                   </button>
                   <button
                     onClick={() => performAction(0, "ALLIN")}
                     disabled={!isUserTurn || userSeat.chips <= 0}
-                    className="rounded-lg gk-btn-primary disabled:opacity-30 px-3 py-1.5 text-[11px] font-black text-white"
+                    className="rounded-lg gk-btn-primary disabled:opacity-30 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black text-white"
                   >
                     All-In
                   </button>
