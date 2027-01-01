@@ -6,6 +6,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeck,
@@ -18,24 +19,24 @@ import { soundFX } from "@/lib/soundEngine";
 
 const CALL_BREAK_MODES = [
   {
-    id: "classic5",
-    name: "5 Rounds Classic",
-    tag: "5R • Pro",
-    desc: "Full 5-round championship with Spades trump & over-trump rules.",
+    id: "classic4",
+    name: "4 Rounds Classic",
+    tag: "4R • Popular",
+    desc: "Standard 4-round Call Break with Spades trump & over-trump rules.",
     entryCoins: 200,
     prizeCoins: 720,
     opponents: 3,
-    rounds: 5,
+    rounds: 4,
   },
   {
-    id: "quick3",
-    name: "3 Rounds Quick",
-    tag: "3R • Fast",
-    desc: "Fast-paced 3-round Call Break match for quick coin wins.",
-    entryCoins: 150,
-    prizeCoins: 540,
+    id: "pro5",
+    name: "5 Rounds Pro",
+    tag: "5R • Pro",
+    desc: "Full 5-round championship match with bigger coin prize pool.",
+    entryCoins: 300,
+    prizeCoins: 1080,
     opponents: 3,
-    rounds: 3,
+    rounds: 5,
   },
   {
     id: "blitz1",
@@ -71,7 +72,6 @@ export default function CallBreakGame({ game }) {
   const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
   const [roundStarter, setRoundStarter] = useState(0);
-  // phase: BIDDING | PLAYING | ROUND_SUMMARY
   const [phase, setPhase] = useState("BIDDING");
 
   const [hands, setHands] = useState([[], [], [], []]);
@@ -146,9 +146,17 @@ export default function CallBreakGame({ game }) {
     [deductCoins, playerName, dealRound]
   );
 
-  // ==========================================
-  // CLOCKWISE TURN-BY-TURN BIDDING
-  // ==========================================
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const submitBid = useCallback(
     (pIdx, val) => {
       soundFX.chipClick();
@@ -183,7 +191,6 @@ export default function CallBreakGame({ game }) {
     [bids, roundStarter, players]
   );
 
-  // Opponent clockwise bidding turn
   useEffect(() => {
     if (setupOpen || result || phase !== "BIDDING" || biddingIdx === 0) return;
     if (bids[biddingIdx] !== null) return;
@@ -195,9 +202,6 @@ export default function CallBreakGame({ game }) {
     return () => clearTimeout(t);
   }, [setupOpen, result, phase, biddingIdx, bids, hands, submitBid]);
 
-  // ==========================================
-  // LEGAL CARDS & CURRENT WINNING CARD GLOW
-  // ==========================================
   const legalUserCards = useMemo(() => {
     if (phase !== "PLAYING" || turnIndex !== 0 || resolvingTrick) return [];
     return getLegalTrickCards({
@@ -236,9 +240,6 @@ export default function CallBreakGame({ game }) {
     });
   }, []);
 
-  // ==========================================
-  // CLEAN REACT TURN TIMER (Bidding + Playing)
-  // ==========================================
   const isUserClockActive =
     !setupOpen &&
     !result &&
@@ -258,7 +259,11 @@ export default function CallBreakGame({ game }) {
     if (!isUserClockActive || turnTimer > 0) return;
     if (phase === "BIDDING" && biddingIdx === 0) {
       submitBid(0, estimateSmartBid(hands[0] || []));
-    } else if (phase === "PLAYING" && turnIndex === 0 && legalUserCards.length > 0) {
+    } else if (
+      phase === "PLAYING" &&
+      turnIndex === 0 &&
+      legalUserCards.length > 0
+    ) {
       playCardForPlayer(0, legalUserCards[0]);
     }
   }, [
@@ -273,9 +278,6 @@ export default function CallBreakGame({ game }) {
     playCardForPlayer,
   ]);
 
-  // ==========================================
-  // RESOLVE 4-CARD TRICK & MULTI-ROUND SCORING
-  // ==========================================
   useEffect(() => {
     if (!resolvingTrick || trickCards.length !== 4) return;
 
@@ -308,7 +310,6 @@ export default function CallBreakGame({ game }) {
         setTotalScores(nextTotals);
 
         if (round >= activeMode.rounds) {
-          // Tie-Breaker: Total Score -> Total Tricks Won -> Best Single Round
           const ranked = players
             .map((p, i) => ({
               name: p.name,
@@ -373,7 +374,6 @@ export default function CallBreakGame({ game }) {
     recordMatch,
   ]);
 
-  // Opponents tactical play loop
   useEffect(() => {
     if (
       setupOpen ||
@@ -430,8 +430,11 @@ export default function CallBreakGame({ game }) {
   const cardOnTable = (pIdx) =>
     trickCards.find((t) => t.playerIndex === pIdx)?.card;
 
-  const renderOppSeat = (opp, pIdx, align) =>
-    opp ? (
+  // Clear "Bid: X | Won: Y" display right next to every opponent avatar!
+  const renderOppSeat = (opp, pIdx, align) => {
+    if (!opp) return null;
+    const bidVal = bids[pIdx];
+    return (
       <PlayerSeatBadge
         player={opp}
         align={align}
@@ -439,11 +442,16 @@ export default function CallBreakGame({ game }) {
           (phase === "BIDDING" && biddingIdx === pIdx) ||
           (phase === "PLAYING" && turnIndex === pIdx && !resolvingTrick)
         }
-        subtitle={`Won ${tricksWon[pIdx]}/${bids[pIdx] ?? "-"}`}
-        badgeText={`Tot ${totalScores[pIdx]}`}
-        badgeTone="emerald"
+        subtitle={`Bid: ${bidVal ?? "..."} • Won: ${tricksWon[pIdx]}`}
+        badgeText={
+          bidVal !== null
+            ? `BID ${bidVal} • TOT ${totalScores[pIdx]}`
+            : `BIDDING...`
+        }
+        badgeTone={bidVal !== null ? "amber" : "sky"}
       />
-    ) : null;
+    );
+  };
 
   return (
     <GameShell
@@ -451,7 +459,8 @@ export default function CallBreakGame({ game }) {
       statusText={statusText}
       roundLabel={`R${round}/${activeMode.rounds} • ♠ Trump`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
       headerExtra={
         lastTrick.length === 4 ? (
           <button
@@ -472,7 +481,6 @@ export default function CallBreakGame({ game }) {
         />
       )}
 
-      {/* Last Hand Floating Popup */}
       {showLastTrick && lastTrick.length === 4 && (
         <div className="fixed top-11 right-3 z-40 rounded-xl bg-black/95 border border-amber-400/60 p-2.5 shadow-2xl animate-deal">
           <div className="flex items-center justify-between gap-4 mb-1.5">
@@ -581,7 +589,6 @@ export default function CallBreakGame({ game }) {
               </button>
             </div>
           ) : (
-            /* Compact 4-Card Trick Diamond with Live Winning Card Glow */
             <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-1 w-44 sm:w-56">
               <div className="col-start-2 row-start-1 min-h-[44px] flex items-center">
                 {cardOnTable(2) && (
@@ -639,6 +646,9 @@ export default function CallBreakGame({ game }) {
             <div className="flex items-center justify-between text-[10px] sm:text-xs px-1">
               <div className="flex items-center gap-2">
                 <span className="font-black text-white">{playerName}</span>
+                <span className="rounded-full bg-amber-400/20 border border-amber-400/50 px-2 py-[1px] text-[9px] font-black text-amber-300">
+                  BID: {bids[0] ?? "-"}
+                </span>
                 {isUserClockActive && (
                   <span
                     className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-[1px] text-[9px] font-mono font-black ${
@@ -661,7 +671,6 @@ export default function CallBreakGame({ game }) {
               </div>
             </div>
 
-            {/* Single-Line Fanned 13-Card Hand */}
             <div className="gk-hand-row">
               {hands[0].map((card) => {
                 const canPlay = phase === "PLAYING" && legalUserIds.has(card.id);
