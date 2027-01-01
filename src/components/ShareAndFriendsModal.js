@@ -11,11 +11,25 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { GAMES } from "@/data/games";
 import { useWallet } from "@/context/WalletContext";
 import { soundFX } from "@/lib/soundEngine";
 
-const FRIEND_GAMES = GAMES.filter((g) => g.slug !== "klondike-solitaire-gamerkie");
+const FRIEND_GAMES = [
+  { slug: "rummy-gamerkie", title: "Rummy Gamerkie" },
+  { slug: "poker-gamerkie", title: "Poker Gamerkie" },
+  { slug: "call-break-gamerkie", title: "Call Break Gamerkie" },
+  { slug: "win-patti-gamerkie", title: "Win Patti Gamerkie" },
+  { slug: "gin-rummy-gamerkie", title: "Gin Rummy Gamerkie" },
+  { slug: "draw-4-gamerkie", title: "Draw 4 Gamerkie" },
+  { slug: "spades-gamerkie", title: "Spades Gamerkie" },
+  { slug: "21-puzzle-gamerkie", title: "21 Puzzle Gamerkie" },
+  { slug: "3-card-flush-gamerkie", title: "3 Card Flush Gamerkie" },
+  { slug: "cube-solitaire-gamerkie", title: "Cube Solitaire Gamerkie" },
+  { slug: "tripeaks-solitaire-gamerkie", title: "TriPeaks Solitaire Gamerkie" },
+  { slug: "3-2-5-gamerkie", title: "3 2 5 Gamerkie" },
+  { slug: "dehla-pakad-gamerkie", title: "Dehla Pakad Gamerkie" },
+  { slug: "badam-satti-gamerkie", title: "Badam Satti Gamerkie" },
+];
 
 function makeRoomCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -28,7 +42,7 @@ function makeRoomCode() {
 
 export default function ShareAndFriendsModal({
   open,
-  initialTab = "share", // "share" | "friends"
+  initialTab = "share",
   currentGameSlug = null,
   currentGameTitle = "Gamerkie Card Arena",
   onClose,
@@ -38,7 +52,7 @@ export default function ShareAndFriendsModal({
 
   const [tab, setTab] = useState(initialTab);
   const [selectedSlug, setSelectedSlug] = useState(
-    currentGameSlug || FRIEND_GAMES[0]?.slug || "rummy-gamerkie"
+    currentGameSlug || FRIEND_GAMES[0].slug
   );
   const [roomCode, setRoomCode] = useState(() => makeRoomCode());
   const [joinCode, setJoinCode] = useState("");
@@ -47,7 +61,9 @@ export default function ShareAndFriendsModal({
   if (!open) return null;
 
   const getBaseOrigin = () => {
-    if (typeof window === "undefined") return "https://kielabs.github.io/Gamerkie-Card-Arena";
+    if (typeof window === "undefined") {
+      return "https://kielabs.github.io/Gamerkie-Card-Arena";
+    }
     const pathPrefix = window.location.pathname.includes("/Gamerkie-Card-Arena")
       ? "/Gamerkie-Card-Arena"
       : "";
@@ -98,7 +114,11 @@ export default function ShareAndFriendsModal({
   const handleEnterCreatedRoom = () => {
     soundFX.chipClick();
     onClose();
-    router.push(`/games/${selectedSlug}/?room=${roomCode}&host=${encodeURIComponent(playerName)}`);
+    router.push(
+      `/games/${selectedSlug}/?room=${roomCode}&host=${encodeURIComponent(
+        playerName
+      )}`
+    );
   };
 
   const handleJoinFriendRoom = () => {
@@ -112,7 +132,6 @@ export default function ShareAndFriendsModal({
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/85 backdrop-blur-md p-3">
       <div className="w-full max-w-lg rounded-2xl border border-rose-500/40 bg-gradient-to-b from-[#23101d] to-[#0e060c] p-4 sm:p-5 shadow-2xl max-h-[92dvh] overflow-y-auto no-scrollbar animate-deal">
-        {/* Top Bar */}
         <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
           <div className="flex items-center gap-1.5">
             <button
@@ -190,9 +209,10 @@ export default function ShareAndFriendsModal({
           </div>
         ) : (
           <div className="mt-3.5 space-y-3">
-            {/* Game Picker */}
             <div className="flex items-center justify-between gap-2 text-xs">
-              <label className="font-bold text-slate-300 shrink-0">Select Game:</label>
+              <label className="font-bold text-slate-300 shrink-0">
+                Select Game:
+              </label>
               <select
                 value={selectedSlug}
                 onChange={(e) => setSelectedSlug(e.target.value)}
@@ -206,7 +226,6 @@ export default function ShareAndFriendsModal({
               </select>
             </div>
 
-            {/* Create Private Room Box */}
             <div className="rounded-xl bg-emerald-950/40 border border-emerald-400/35 p-3 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black text-emerald-300">
@@ -258,7 +277,6 @@ export default function ShareAndFriendsModal({
               </button>
             </div>
 
-            {/* Join Friend's Room Box */}
             <div className="rounded-xl bg-white/[0.04] border border-white/15 p-3 space-y-2">
               <span className="inline-flex items-center gap-1 text-xs font-black text-sky-300">
                 <KeyRound className="h-3.5 w-3.5" /> Join Friend&apos;s Room Code
