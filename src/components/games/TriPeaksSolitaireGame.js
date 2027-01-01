@@ -13,6 +13,7 @@ import {
 import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import { createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
@@ -61,20 +62,16 @@ const SOL_VAL = {
   "9": 9, "10": 10, J: 11, Q: 12, K: 13,
 };
 
-// Exact 28-Card TriPeaks Topology on a 10-column normalized grid (fits 360px phones cleanly!)
 const PYRAMID_NODES = [
-  // Row 0: 3 Peak Caps
   { id: 0, row: 0, xPct: 15, covers: [3, 4], isPeak: true },
   { id: 1, row: 0, xPct: 50, covers: [5, 6], isPeak: true },
   { id: 2, row: 0, xPct: 85, covers: [7, 8], isPeak: true },
-  // Row 1: 6 Cards
   { id: 3, row: 1, xPct: 10, covers: [9, 10] },
   { id: 4, row: 1, xPct: 20, covers: [10, 11] },
   { id: 5, row: 1, xPct: 45, covers: [12, 13] },
   { id: 6, row: 1, xPct: 55, covers: [13, 14] },
   { id: 7, row: 1, xPct: 80, covers: [15, 16] },
   { id: 8, row: 1, xPct: 90, covers: [16, 17] },
-  // Row 2: 9 Cards
   { id: 9, row: 2, xPct: 5, covers: [18, 19] },
   { id: 10, row: 2, xPct: 15, covers: [19, 20] },
   { id: 11, row: 2, xPct: 25, covers: [20, 21] },
@@ -84,7 +81,6 @@ const PYRAMID_NODES = [
   { id: 15, row: 2, xPct: 75, covers: [24, 25] },
   { id: 16, row: 2, xPct: 85, covers: [25, 26] },
   { id: 17, row: 2, xPct: 95, covers: [26, 27] },
-  // Row 3: 10 Base Cards
   { id: 18, row: 3, xPct: 5, covers: [] },
   { id: 19, row: 3, xPct: 15, covers: [] },
   { id: 20, row: 3, xPct: 25, covers: [] },
@@ -102,7 +98,7 @@ const ROW_TOP_PCT = [2, 23, 44, 65];
 function isAdjacentRank(cardA, cardB) {
   if (!cardA || !cardB) return false;
   const diff = Math.abs(SOL_VAL[cardA.rank] - SOL_VAL[cardB.rank]);
-  return diff === 1 || diff === 12; // Wraps Ace <-> King
+  return diff === 1 || diff === 12;
 }
 
 export default function TriPeaksSolitaireGame({ game }) {
@@ -153,6 +149,18 @@ export default function TriPeaksSolitaireGame({ game }) {
     },
     [deductCoins]
   );
+
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps =
+      activeMode.opponents > 0 ? pickLiveOpponents(activeMode.opponents) : [];
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
 
   const isNodeUncovered = useCallback(
     (nodeIdx, currentPyr = pyramid) => {
@@ -211,7 +219,6 @@ export default function TriPeaksSolitaireGame({ game }) {
     [result, activeMode, rival, playerName, recordMatch]
   );
 
-  // Clean Decoupled Countdown + Fair Rival Pacing (Capped realistically)
   useEffect(() => {
     if (setupOpen || result) return;
     const interval = setInterval(() => {
@@ -380,7 +387,8 @@ export default function TriPeaksSolitaireGame({ game }) {
       statusText={statusText}
       roundLabel={`${mins}:${secs} • Left ${remainingPyramidCount}/28`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -391,7 +399,6 @@ export default function TriPeaksSolitaireGame({ game }) {
       )}
 
       <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-table p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
-        {/* Compact Top Live Race Strip */}
         <div className="shrink-0 grid grid-cols-3 gap-1.5 text-[10px] sm:text-xs">
           <div className="rounded-xl bg-black/55 border border-amber-400/40 px-2 py-1 flex items-center justify-between">
             <span className="truncate font-bold text-amber-300">{playerName}</span>
@@ -432,7 +439,6 @@ export default function TriPeaksSolitaireGame({ game }) {
           </div>
         </div>
 
-        {/* 100% Responsive Zero-Overflow 3-Peak Pyramid Canvas (Fits 360px Portrait & Landscape!) */}
         <div className="flex-1 min-h-0 relative w-full max-w-3xl mx-auto overflow-hidden">
           {PYRAMID_NODES.map((node) => {
             const card = pyramid[node.id];
@@ -470,45 +476,53 @@ export default function TriPeaksSolitaireGame({ game }) {
           })}
         </div>
 
-        {/* Bottom Dock: Stock + Active Card + Action Controls */}
-        <div className="shrink-0 rounded-xl bg-black/65 border border-white/15 px-2.5 py-1.5 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <div className="flex flex-col items-center">
-                <span className="text-[7px] sm:text-[8px] font-bold text-slate-300">
-                  STOCK ({stock.length})
-                </span>
-                {stock.length > 0 ? (
-                  <PlayingCard
-                    faceDown
-                    size="sm"
-                    onClick={handleDrawStock}
-                    className="ring-1 ring-emerald-400/70"
-                  />
-                ) : (
-                  <div className="gk-card-sm rounded-[6px] border border-dashed border-white/20 flex items-center justify-center text-[8px] text-slate-400">
-                    0
-                  </div>
-                )}
-              </div>
+        {/* 3-Zone Balanced Bottom Dock: Peak Info Left | CENTER STOCK & ACTIVE CARDS | Actions Right */}
+        <div className="shrink-0 rounded-xl bg-black/70 border border-white/15 px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-1.5">
+          <div className="flex items-center justify-between sm:justify-start gap-2 text-[10px]">
+            <span className="rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 font-bold text-emerald-300">
+              Peaks Left: {remainingPyramidCount}/28
+            </span>
+            <span className="text-amber-200/85 font-semibold hidden md:inline">
+              5x Streak = +1 Wild
+            </span>
+          </div>
 
-              <div className="flex flex-col items-center">
-                <span className="text-[7px] sm:text-[8px] font-black text-amber-300">
-                  {wildActive ? "WILD!" : "ACTIVE"}
-                </span>
-                {wasteCard && (
-                  <PlayingCard
-                    card={wasteCard}
-                    size="sm"
-                    animate="animate-play"
-                    selected={wildActive}
-                  />
-                )}
-              </div>
+          {/* CENTER: Stock + Active Card */}
+          <div className="flex items-center justify-center gap-3">
+            <div className="flex flex-col items-center">
+              <span className="text-[7px] font-bold text-slate-300">
+                STOCK ({stock.length})
+              </span>
+              {stock.length > 0 ? (
+                <PlayingCard
+                  faceDown
+                  size="sm"
+                  onClick={handleDrawStock}
+                  className="ring-1 ring-emerald-400/70"
+                />
+              ) : (
+                <div className="gk-card-sm rounded-[6px] border border-dashed border-white/20 flex items-center justify-center text-[8px] text-slate-400">
+                  0
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col items-center">
+              <span className="text-[7px] font-black text-amber-300">
+                {wildActive ? "WILD!" : "ACTIVE"}
+              </span>
+              {wasteCard && (
+                <PlayingCard
+                  card={wasteCard}
+                  size="sm"
+                  animate="animate-play"
+                  selected={wildActive}
+                />
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
+          <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1">
             <button
               onClick={handleUndo}
               disabled={undosLeft <= 0 || undoStack.length === 0}
@@ -527,7 +541,7 @@ export default function TriPeaksSolitaireGame({ game }) {
             <button
               onClick={handleActivateWild}
               disabled={wildsLeft <= 0 || wildActive}
-              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-30 px-2.5 py-1 text-[10px] font-black text-white"
+              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-30 px-2 py-1 text-[10px] font-black text-white"
             >
               <Wand2 className="h-3 w-3" /> Wild ({wildsLeft})
             </button>
