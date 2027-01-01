@@ -6,6 +6,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeck,
@@ -18,29 +19,29 @@ import { soundFX } from "@/lib/soundEngine";
 
 const SPADES_MODES = [
   {
-    id: "quick150",
-    name: "Quick 150",
-    tag: "2v2 • Target 150",
-    desc: "Fast partnership Spades to 150 points with Blind Nil & Bags.",
-    entryCoins: 200,
-    prizeCoins: 380,
-    opponents: 3,
-    target: 150,
-  },
-  {
     id: "classic250",
     name: "Classic 250",
-    tag: "2v2 • Target 250",
-    desc: "Standard partnership Spades! Race to 250 points with your partner.",
+    tag: "2v2 • Popular",
+    desc: "Standard partnership Spades! Race to 250 points with Blind Nil & Bags.",
     entryCoins: 300,
     prizeCoins: 580,
     opponents: 3,
     target: 250,
   },
   {
+    id: "quick150",
+    name: "Quick 150",
+    tag: "2v2 • Fast",
+    desc: "Fast partnership Spades to 150 points for quick coin wins.",
+    entryCoins: 200,
+    prizeCoins: 380,
+    opponents: 3,
+    target: 150,
+  },
+  {
     id: "pro500",
     name: "Pro 500",
-    tag: "2v2 • Target 500",
+    tag: "2v2 • Pro",
     desc: "Full tournament Spades to 500 points with strict 10-Bag penalty.",
     entryCoins: 500,
     prizeCoins: 980,
@@ -71,11 +72,11 @@ export default function SpadesGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
   const [setupOpen, setSetupOpen] = useState(true);
-  const [activeMode, setActiveMode] = useState(SPADES_MODES[1]);
-  const [players, setPlayers] = useState([]); // 0 & 2 = Your Team, 1 & 3 = Opponents
+  const [activeMode, setActiveMode] = useState(SPADES_MODES[0]);
+  const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
   const [roundStarter, setRoundStarter] = useState(0);
-  const [phase, setPhase] = useState("BIDDING"); // BIDDING | PLAYING | SUMMARY
+  const [phase, setPhase] = useState("BIDDING");
   const [cardsRevealed, setCardsRevealed] = useState(false);
   const [userBlindNil, setUserBlindNil] = useState(false);
 
@@ -159,9 +160,17 @@ export default function SpadesGame({ game }) {
     [deductCoins, playerName, dealRound]
   );
 
-  // ==========================================
-  // CLOCKWISE TURN-BY-TURN BIDDING
-  // ==========================================
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const submitBid = useCallback(
     (pIdx, val, isBlindNil = false) => {
       soundFX.chipClick();
@@ -244,7 +253,6 @@ export default function SpadesGame({ game }) {
     });
   }, []);
 
-  // Clean React Turn Timer
   const isUserClock =
     !setupOpen &&
     !result &&
@@ -267,7 +275,17 @@ export default function SpadesGame({ game }) {
     } else if (phase === "PLAYING" && turnIndex === 0 && legalCards.length > 0) {
       playCard(0, legalCards[0]);
     }
-  }, [isUserClock, turnTimer, phase, biddingIdx, turnIndex, hands, legalCards, submitBid, playCard]);
+  }, [
+    isUserClock,
+    turnTimer,
+    phase,
+    biddingIdx,
+    turnIndex,
+    hands,
+    legalCards,
+    submitBid,
+    playCard,
+  ]);
 
   const scoreTeam = (indices, bArr, wArr, prevScore, prevBags, blindNilIdx = -1) => {
     let delta = 0;
@@ -303,7 +321,6 @@ export default function SpadesGame({ game }) {
     return { score: prevScore + delta, delta, bags, bagPenalty };
   };
 
-  // Resolve 4-Card Trick & True Target-Score Match End
   useEffect(() => {
     if (!resolving || trickCards.length !== 4) return;
     const winnerIdx = determineTrickWinner(trickCards, "spades").playerIndex;
@@ -407,7 +424,6 @@ export default function SpadesGame({ game }) {
     recordMatch,
   ]);
 
-  // Partner & Opponents Play Loop
   useEffect(() => {
     if (setupOpen || result || phase !== "PLAYING" || resolving || turnIndex === 0) {
       return;
@@ -449,12 +465,26 @@ export default function SpadesGame({ game }) {
     }, 640);
 
     return () => clearTimeout(timer);
-  }, [setupOpen, result, phase, resolving, turnIndex, hands, trickCards, spadesBroken, bids, playCard]);
+  }, [
+    setupOpen,
+    result,
+    phase,
+    resolving,
+    turnIndex,
+    hands,
+    trickCards,
+    spadesBroken,
+    bids,
+    playCard,
+  ]);
 
   const cardFor = (idx) => trickCards.find((t) => t.playerIndex === idx)?.card;
 
-  const renderSeat = (p, idx, align, isPartner = false) =>
-    p ? (
+  const renderSeat = (p, idx, align, isPartner = false) => {
+    if (!p) return null;
+    const bidLabel =
+      bids[idx] === null ? "..." : bids[idx] === 0 ? "NIL" : bids[idx];
+    return (
       <PlayerSeatBadge
         player={p}
         align={align}
@@ -462,13 +492,18 @@ export default function SpadesGame({ game }) {
           (phase === "BIDDING" && biddingIdx === idx) ||
           (phase === "PLAYING" && turnIndex === idx && !resolving)
         }
-        subtitle={`Won ${tricksWon[idx]}/${
-          bids[idx] === null ? "-" : bids[idx] === 0 ? "Nil" : bids[idx]
-        }`}
-        badgeText={isPartner ? "PARTNER" : "RIVAL"}
+        subtitle={`Bid: ${bidLabel} • Won: ${tricksWon[idx]}`}
+        badgeText={
+          bids[idx] !== null
+            ? `${isPartner ? "PARTNER" : "RIVAL"} • BID ${bidLabel}`
+            : isPartner
+            ? "PARTNER"
+            : "RIVAL"
+        }
         badgeTone={isPartner ? "emerald" : "rose"}
       />
-    ) : null;
+    );
+  };
 
   return (
     <GameShell
@@ -476,7 +511,8 @@ export default function SpadesGame({ game }) {
       statusText={statusText}
       roundLabel={`R${round} • Target ${activeMode.target}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
       headerExtra={
         lastTrick.length === 4 ? (
           <button
@@ -500,8 +536,13 @@ export default function SpadesGame({ game }) {
       {showLastTrick && lastTrick.length === 4 && (
         <div className="fixed top-11 right-3 z-40 rounded-xl bg-black/95 border border-amber-400/60 p-2.5 shadow-2xl animate-deal">
           <div className="flex items-center justify-between gap-4 mb-1.5">
-            <span className="text-[10px] font-black text-amber-300">Previous Trick</span>
-            <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
+            <span className="text-[10px] font-black text-amber-300">
+              Previous Trick
+            </span>
+            <button
+              onClick={() => setShowLastTrick(false)}
+              className="text-slate-400 hover:text-white"
+            >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -588,7 +629,9 @@ export default function SpadesGame({ game }) {
               <p className="text-xs sm:text-sm font-black text-amber-300">
                 Round {round} Complete
               </p>
-              <p className="mt-1 text-[10px] sm:text-xs text-emerald-200">{roundNote}</p>
+              <p className="mt-1 text-[10px] sm:text-xs text-emerald-200">
+                {roundNote}
+              </p>
               <button
                 onClick={() => dealRound(round + 1, round % 4, players)}
                 className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-4 py-1.5 text-xs font-black text-white"
@@ -652,9 +695,12 @@ export default function SpadesGame({ game }) {
             <div className="flex items-center justify-between text-[10px] sm:text-xs px-1">
               <div className="flex items-center gap-2">
                 <span className="font-black text-white">{playerName}</span>
+                <span className="rounded-full bg-amber-400/20 border border-amber-400/50 px-2 py-[1px] text-[9px] font-black text-amber-300">
+                  BID: {bids[0] === null ? "-" : bids[0] === 0 ? "NIL" : bids[0]}
+                </span>
                 {userBlindNil && (
                   <span className="rounded bg-amber-400 text-slate-950 px-1 text-[8px] font-black">
-                    BLIND NIL
+                    BLIND
                   </span>
                 )}
                 {isUserClock && (
@@ -669,7 +715,7 @@ export default function SpadesGame({ game }) {
                   </span>
                 )}
               </div>
-              <span className="text-amber-300 font-bold">
+              <span className="text-emerald-300 font-bold">
                 Won {tricksWon[0]}/{bids[0] === null ? "-" : bids[0] === 0 ? "Nil" : bids[0]}
               </span>
             </div>
