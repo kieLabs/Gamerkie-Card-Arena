@@ -1,12 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  FastForward,
-  Lightbulb,
-  RefreshCw,
-  RotateCcw,
-} from "lucide-react";
+import { FastForward, Lightbulb, RefreshCw, RotateCcw } from "lucide-react";
 import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
@@ -134,7 +129,7 @@ function findKlondikeHint(board, recyclesLeft) {
         return {
           type: "tableau",
           cardId: lead.id,
-          text: `Hint: Move ${lead.rank} (Col ${c + 1}) → Col ${dest + 1}`,
+          text: `Hint: Move ${lead.rank} (Col ${c + 1}) to Col ${dest + 1}`,
         };
       }
     }
@@ -153,7 +148,7 @@ function findKlondikeHint(board, recyclesLeft) {
   if (board.stock.length > 0 || (board.waste.length > 0 && recyclesLeft > 0)) {
     return { type: "stock", cardId: null, text: "Hint: Draw from the Stock pile!" };
   }
-  return { type: "none", cardId: null, text: "No direct moves — try Undo or New Deal." };
+  return { type: "none", cardId: null, text: "No direct moves — try Undo or Redraw." };
 }
 
 function getColumnOverlap(colLength, isFaceUp) {
@@ -212,6 +207,16 @@ export default function KlondikeSolitaireGame({ game }) {
     [startDealForMode]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    startDealForMode(activeMode, true);
+  }, [activeMode, startDealForMode]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   useEffect(() => {
     if (setupOpen || !board || result) return;
     const t = setInterval(() => setElapsed((s) => s + 1), 1000);
@@ -229,7 +234,6 @@ export default function KlondikeSolitaireGame({ game }) {
     return allFaceUp && board.stock.length === 0 && board.waste.length === 0;
   }, [board, result, autoCompleting, foundationTotal]);
 
-  // Step-by-Step Animated Auto-Complete!
   useEffect(() => {
     if (!autoCompleting || !board || result) return;
     const timer = setTimeout(() => {
@@ -268,7 +272,6 @@ export default function KlondikeSolitaireGame({ game }) {
     return () => clearTimeout(timer);
   }, [autoCompleting, board, result, activeMode.vegas]);
 
-  // Win Check
   useEffect(() => {
     if (board && !result && foundationTotal === 52) {
       setAutoCompleting(false);
@@ -349,7 +352,7 @@ export default function KlondikeSolitaireGame({ game }) {
     } else if (board.waste.length > 0) {
       if (recyclesUsed >= activeMode.maxRecycles) {
         soundFX.loseTone();
-        setStatusText("Vegas Pass Limit reached! Finish moves or start a New Deal.");
+        setStatusText("Vegas Pass Limit reached! Finish moves or Redraw.");
         return;
       }
       const recycled = [...board.waste]
@@ -425,7 +428,6 @@ export default function KlondikeSolitaireGame({ game }) {
     return true;
   };
 
-  // Ping-Pong Free Quick Auto-Move
   const quickAutoMove = (sel) => {
     for (let f = 0; f < 4; f++) {
       if (tryMove(sel, "foundation", f)) return true;
@@ -471,7 +473,8 @@ export default function KlondikeSolitaireGame({ game }) {
       statusText={statusText}
       roundLabel={`${activeMode.name} • ${mins}:${secs}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -483,7 +486,6 @@ export default function KlondikeSolitaireGame({ game }) {
 
       {board && (
         <div className="flex-1 min-h-0 flex flex-col justify-between rounded-2xl gk-felt-table p-1.5 sm:p-2.5 gap-1.5 overflow-hidden">
-          {/* Compact Top Stats */}
           <div className="shrink-0 flex items-center justify-between rounded-xl bg-black/45 border border-white/10 px-2.5 py-1 text-[10px] sm:text-xs">
             <span className="font-black text-amber-300">
               {activeMode.vegas ? `Vegas: $${score}` : `Score: ${score}`}
@@ -496,7 +498,6 @@ export default function KlondikeSolitaireGame({ game }) {
             </span>
           </div>
 
-          {/* Stock, Waste & 4 Foundations */}
           <div className="shrink-0 flex items-center justify-between gap-2 rounded-xl bg-black/25 border border-white/10 px-2 py-1">
             <div className="flex items-center gap-2.5">
               <div
@@ -580,7 +581,6 @@ export default function KlondikeSolitaireGame({ game }) {
             </div>
           </div>
 
-          {/* 7-Column Dynamically Compressed Tableau */}
           <div className="flex-1 min-h-0 grid grid-cols-7 gap-1 sm:gap-1.5 overflow-hidden pt-0.5">
             {board.tableau.map((col, colIdx) => (
               <div
@@ -653,7 +653,6 @@ export default function KlondikeSolitaireGame({ game }) {
             ))}
           </div>
 
-          {/* Bottom Action Bar */}
           <div className="shrink-0 flex items-center justify-between gap-2 pt-1 border-t border-white/10">
             <div className="flex items-center gap-1.5">
               <button
