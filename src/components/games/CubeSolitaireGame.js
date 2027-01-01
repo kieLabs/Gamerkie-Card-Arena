@@ -13,6 +13,7 @@ import {
 import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import { createDeck, shuffleDeck } from "@/lib/cardEngine";
 import { soundFX } from "@/lib/soundEngine";
@@ -223,6 +224,18 @@ export default function CubeSolitaireGame({ game }) {
     },
     [deductCoins]
   );
+
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps =
+      activeMode.opponents > 0 ? pickLiveOpponents(activeMode.opponents) : [];
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
 
   const finishRace = useCallback(
     (finalUserScore, finalRivalScore, reason, clearedAll = false) => {
@@ -504,7 +517,8 @@ export default function CubeSolitaireGame({ game }) {
       statusText={statusText}
       roundLabel={`${mins}:${secs} • ${foundationCount}/52`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
