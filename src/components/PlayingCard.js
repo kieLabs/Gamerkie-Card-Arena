@@ -72,30 +72,67 @@ export default function PlayingCard({
     );
   }
 
-  if (card.isPrintedJoker || card.suit === "joker") {
+  // Printed Joker OR Wild Joker Card (Unified Golden Joker Look!)
+  const isPrinted = !!card.isPrintedJoker || card.suit === "joker";
+  if (isPrinted || isWild) {
+    const isRedSuit = card.suit === "hearts" || card.suit === "diamonds";
+    const suitSymbol = SUIT_SYMBOLS[card.suit] || "★";
     return (
       <button
         type="button"
         onClick={onClick}
         disabled={!onClick}
-        className={`gk-card shrink-0 relative select-none bg-gradient-to-b from-amber-100 via-yellow-200 to-amber-300 border border-amber-500 shadow-[0_3px_10px_rgba(0,0,0,0.45)] flex flex-col items-center justify-between p-1 text-rose-700 font-black transition-transform duration-150 ${sizeClass} ${
-          selected ? "-translate-y-2.5 ring-2 ring-amber-400 z-30" : ""
+        className={`gk-card shrink-0 relative select-none bg-gradient-to-b from-amber-100 via-yellow-200 to-amber-300 border-[1.5px] border-amber-500 shadow-[0_3px_10px_rgba(0,0,0,0.45)] flex flex-col justify-between p-[3px] sm:p-1 text-left font-black transition-transform duration-150 ${sizeClass} ${
+          selected
+            ? "-translate-y-2.5 ring-2 ring-amber-300 z-30"
+            : highlight
+            ? "ring-2 ring-emerald-400 z-10"
+            : ""
         } ${playable && !dimmed ? "hover:-translate-y-1.5 cursor-pointer" : ""} ${
-          dimmed ? "opacity-45 cursor-not-allowed" : ""
+          dimmed ? "opacity-50 cursor-not-allowed" : ""
         } ${animate} ${className}`}
       >
-        <span className="self-start text-[0.7em] leading-none">★</span>
-        <div className="flex flex-col items-center leading-none">
+        {/* Top-Left: Star for Printed Joker, or Crisp Rank+Suit for Cut Wild Joker */}
+        {isPrinted ? (
+          <span className="self-start text-[0.7em] leading-none text-rose-700">★</span>
+        ) : (
+          <div
+            className={`flex flex-col items-center leading-none w-fit ${
+              isRedSuit ? "text-rose-600" : "text-slate-900"
+            }`}
+          >
+            <span className="text-[0.82em] font-black leading-none">{card.rank}</span>
+            <span className="text-[0.72em] leading-none">{suitSymbol}</span>
+          </div>
+        )}
+
+        {/* Center Golden Joker Crest */}
+        <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none leading-none">
           <span className="text-[1.35em]">🃏</span>
-          <span className="text-[0.58em] font-black tracking-tighter text-slate-900">
+          <span className="text-[0.52em] font-black tracking-tighter text-slate-950 mt-[1px]">
             JOKER
           </span>
         </div>
-        <span className="self-end text-[0.7em] leading-none">★</span>
+
+        {/* Bottom-Right Star / Rank */}
+        {size !== "xs" &&
+          (isPrinted ? (
+            <span className="self-end text-[0.7em] leading-none text-rose-700">★</span>
+          ) : (
+            <div
+              className={`flex flex-col items-center leading-none w-fit self-end rotate-180 ${
+                isRedSuit ? "text-rose-600" : "text-slate-900"
+              }`}
+            >
+              <span className="text-[0.82em] font-black leading-none">{card.rank}</span>
+              <span className="text-[0.72em] leading-none">{suitSymbol}</span>
+            </div>
+          ))}
       </button>
     );
   }
 
+  // Standard 52-Card Playing Card
   const isRed = card.suit === "hearts" || card.suit === "diamonds";
   const suitSymbol = SUIT_SYMBOLS[card.suit] || "♠";
   const textColor = isRed ? "text-rose-600" : "text-slate-900";
@@ -115,25 +152,15 @@ export default function PlayingCard({
           : "border-slate-300/90"
       } ${dimmed ? "opacity-50 brightness-75 cursor-not-allowed" : ""} ${animate} ${className}`}
     >
-      {/* Top-Left Crisp Rank & Suit */}
       <div className="flex flex-col items-center leading-none w-fit">
         <span className="font-black tracking-tighter leading-none">{card.rank}</span>
         <span className="text-[0.88em] leading-none mt-[1px]">{suitSymbol}</span>
       </div>
 
-      {/* Bold Center Suit Pip */}
       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
         <span className="text-[1.7em] opacity-90 leading-none">{suitSymbol}</span>
       </div>
 
-      {/* Wild Joker Tag */}
-      {isWild && (
-        <span className="absolute top-[2px] right-[2px] bg-amber-400 text-slate-950 text-[7px] font-black px-[3px] rounded leading-tight shadow-sm">
-          JKR
-        </span>
-      )}
-
-      {/* Bottom-Right Mirrored */}
       {size !== "xs" && (
         <div className="flex flex-col items-center leading-none w-fit self-end rotate-180">
           <span className="font-black tracking-tighter leading-none">{card.rank}</span>
