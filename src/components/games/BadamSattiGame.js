@@ -48,6 +48,7 @@ const BADAM_MODES = [
 ];
 
 const TURN_SECONDS = 20;
+const BOARD_SUITS = ["hearts", "spades", "diamonds", "clubs"];
 
 const BS_VAL = {
   A: 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7,
@@ -59,7 +60,15 @@ const VAL_TO_RANK = {
   8: "8", 9: "9", 10: "10", 11: "J", 12: "Q", 13: "K",
 };
 
-const ALL_VALS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+function makeBoardCard(suit, val) {
+  return {
+    id: `board-${suit}-${val}`,
+    suit,
+    rank: VAL_TO_RANK[val],
+    value: val,
+    color: suit === "hearts" || suit === "diamonds" ? "red" : "black",
+  };
+}
 
 function sortBadamHand(hand) {
   const order = { hearts: 0, spades: 1, diamonds: 2, clubs: 3 };
@@ -242,7 +251,9 @@ export default function BadamSattiGame({ game }) {
 
           setResult({
             won: userWon,
-            title: userWon ? "Badam Satti Champion!" : `${ranked[0].name} Won`,
+            title: userWon
+              ? "Badam Satti Champion!"
+              : `${ranked[0].name} Won`,
             subtitle: userWon
               ? `Finished #1 in ${activeMode.name} (${nextTotals[0]} pts)!`
               : `Lowest total score won (${ranked[0].score}).`,
@@ -276,6 +287,16 @@ export default function BadamSattiGame({ game }) {
     },
     [board, hands, totalPenaltyPts, players, activeMode, round, recordMatch]
   );
+
+  // Direct board tap support: tap a glowing card slot to drop your matching card!
+  const findPlayableUserCard = (suit, targetVal) => {
+    if (phase !== "PLAYING" || turnIndex !== 0 || result) return null;
+    return (
+      legalUserCards.find(
+        (c) => c.suit === suit && BS_VAL[c.rank] === targetVal
+      ) || null
+    );
+  };
 
   const handlePass = useCallback(
     (pIdx) => {
@@ -332,7 +353,16 @@ export default function BadamSattiGame({ game }) {
     }, 700);
 
     return () => clearTimeout(timer);
-  }, [setupOpen, result, phase, turnIndex, hands, board, executePlay, handlePass]);
+  }, [
+    setupOpen,
+    result,
+    phase,
+    turnIndex,
+    hands,
+    board,
+    executePlay,
+    handlePass,
+  ]);
 
   const renderOppSeat = (opp, pIdx, align) =>
     opp ? (
@@ -407,52 +437,151 @@ export default function BadamSattiGame({ game }) {
               </button>
             </div>
           ) : (
-            <div className="w-full max-w-md rounded-xl bg-black/55 border border-white/15 p-1.5 sm:p-2 space-y-1">
-              {["hearts", "spades", "diamonds", "clubs"].map((suit) => {
+            /* 4-Suit Visual Card Columns (High 8→K | Center 7 | Low 6→A) */
+            <div className="grid grid-cols-4 gap-2 sm:gap-5 items-center justify-items-center scale-[0.86] sm:scale-100">
+              {BOARD_SUITS.map((suit) => {
                 const row = board[suit];
                 const isRed = suit === "hearts" || suit === "diamonds";
+                const sym = SUIT_SYMBOLS[suit];
+                const isSuitDone = !!row && row.low === 1 && row.high === 13;
+
+                const playableSeven = !row ? findPlayableUserCard(suit, 7) : null;
+                const playableHigh =
+                  row && row.high < 13
+                    ? findPlayableUserCard(suit, row.high + 1)
+                    : null;
+                const playableLow =
+                  row && row.low > 1
+                    ? findPlayableUserCard(suit, row.low - 1)
+                    : null;
+
                 return (
-                  <div
-                    key={suit}
-                    className="flex items-center gap-1 sm:gap-1.5 rounded-lg bg-black/40 border border-white/10 px-1.5 py-1"
-                  >
-                    <span
-                      className={`h-5 w-5 sm:h-6 sm:w-6 shrink-0 rounded bg-white flex items-center justify-center text-xs sm:text-sm font-black shadow ${
-                        isRed ? "text-rose-600" : "text-slate-900"
-                      }`}
-                    >
-                      {SUIT_SYMBOLS[suit]}
-                    </span>
-
-                    <div className="flex-1 grid grid-cols-13 gap-[2px]">
-                      {ALL_VALS.map((v) => {
-                        const placed = row && v >= row.low && v <= row.high;
-                        const isNextOpen =
-                          (!row &&
-                            v === 7 &&
-                            (suit === "hearts" || !!board.hearts)) ||
-                          (row && (v === row.low - 1 || v === row.high + 1));
-
-                        return (
-                          <span
-                            key={v}
-                            className={`h-5 sm:h-6 rounded-[4px] text-[8px] sm:text-[10px] font-black flex items-center justify-center transition ${
-                              placed
-                                ? v === 7
-                                  ? "bg-amber-400 text-slate-950 shadow"
-                                  : isRed
-                                  ? "bg-rose-600 text-white"
-                                  : "bg-slate-200 text-slate-950"
-                                : isNextOpen
-                                ? "border border-amber-400 text-amber-300 bg-amber-400/15"
-                                : "bg-white/[0.04] text-slate-600"
-                            }`}
-                          >
-                            {VAL_TO_RANK[v]}
+                  <div key={suit} className="flex flex-col items-center">
+                    {/* TOP CARD: High Pile (8 → K) */}
+                    <div className="relative z-10">
+                      {row && row.high > 7 ? (
+                        <PlayingCard
+                          key={`${suit}-hi-${row.high}`}
+                          card={makeBoardCard(suit, row.high)}
+                          size="sm"
+                          animate="animate-play"
+                          highlight={!!playableHigh}
+                          playable={!!playableHigh}
+                          onClick={
+                            playableHigh
+                              ? () => executePlay(0, playableHigh)
+                              : undefined
+                          }
+                          className={
+                            row.high > 8
+                              ? "shadow-[0_-2px_0_rgba(255,255,255,0.55),0_3px_10px_rgba(0,0,0,0.45)]"
+                              : ""
+                          }
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!playableHigh}
+                          onClick={() =>
+                            playableHigh && executePlay(0, playableHigh)
+                          }
+                          className={`gk-card-sm rounded-[7px] border border-dashed flex items-start justify-center pt-1 font-black transition ${
+                            playableHigh
+                              ? "border-amber-400 bg-amber-400/20 text-amber-200 animate-pulse cursor-pointer"
+                              : "border-white/15 bg-black/20 text-white/30 cursor-default"
+                          }`}
+                        >
+                          <span className="text-[9px] leading-none">
+                            8{sym}
                           </span>
-                        );
-                      })}
+                        </button>
+                      )}
                     </div>
+
+                    {/* MIDDLE CARD: 7 Anchor Card */}
+                    <div
+                      className="relative z-20"
+                      style={{ marginTop: "calc(var(--c-sm-h) * -0.52)" }}
+                    >
+                      {row ? (
+                        <PlayingCard
+                          key={`${suit}-mid-7`}
+                          card={makeBoardCard(suit, 7)}
+                          size="sm"
+                          animate="animate-play"
+                          className="ring-1 ring-amber-400/75"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!playableSeven}
+                          onClick={() =>
+                            playableSeven && executePlay(0, playableSeven)
+                          }
+                          className={`gk-card-sm rounded-[7px] border-2 border-dashed flex items-start justify-center pt-1 font-black transition ${
+                            playableSeven
+                              ? "border-amber-400 bg-amber-400/25 text-amber-200 shadow-lg animate-pulse cursor-pointer"
+                              : isRed
+                              ? "border-rose-400/35 bg-black/30 text-rose-300/65 cursor-default"
+                              : "border-white/25 bg-black/30 text-slate-300/65 cursor-default"
+                          }`}
+                        >
+                          <span className="text-[10px] leading-none">
+                            7{sym}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* BOTTOM CARD: Low Pile (6 → A) */}
+                    <div
+                      className="relative z-30"
+                      style={{ marginTop: "calc(var(--c-sm-h) * -0.52)" }}
+                    >
+                      {row && row.low < 7 ? (
+                        <PlayingCard
+                          key={`${suit}-lo-${row.low}`}
+                          card={makeBoardCard(suit, row.low)}
+                          size="sm"
+                          animate="animate-play"
+                          highlight={!!playableLow}
+                          playable={!!playableLow}
+                          onClick={
+                            playableLow
+                              ? () => executePlay(0, playableLow)
+                              : undefined
+                          }
+                          className={
+                            row.low < 6
+                              ? "shadow-[0_2px_0_rgba(255,255,255,0.55),0_4px_10px_rgba(0,0,0,0.45)]"
+                              : ""
+                          }
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!playableLow}
+                          onClick={() =>
+                            playableLow && executePlay(0, playableLow)
+                          }
+                          className={`gk-card-sm rounded-[7px] border border-dashed flex items-center justify-center font-black transition ${
+                            playableLow
+                              ? "border-amber-400 bg-amber-400/20 text-amber-200 animate-pulse cursor-pointer"
+                              : "border-white/15 bg-black/20 text-white/30 cursor-default"
+                          }`}
+                        >
+                          <span className="text-[9px] leading-none">
+                            6{sym}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isSuitDone && (
+                      <span className="mt-0.5 rounded-full bg-emerald-500 px-1.5 py-[1px] text-[7px] font-black text-slate-950">
+                        A–K ✓
+                      </span>
+                    )}
                   </div>
                 );
               })}
