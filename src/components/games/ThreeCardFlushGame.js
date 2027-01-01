@@ -6,6 +6,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   createDeck,
@@ -62,10 +63,10 @@ const FLUSH_MODES = [
 const TURN_SECONDS = 15;
 
 function getSideBonus(rank) {
-  if (rank === 6) return 400; // Trail
-  if (rank === 5) return 250; // Pure Sequence
-  if (rank === 4) return 150; // Sequence
-  if (rank === 3) return 100; // Color / Flush
+  if (rank === 6) return 400;
+  if (rank === 5) return 250;
+  if (rank === 4) return 150;
+  if (rank === 3) return 100;
   return 0;
 }
 
@@ -76,7 +77,6 @@ export default function ThreeCardFlushGame({ game }) {
   const [activeMode, setActiveMode] = useState(FLUSH_MODES[0]);
   const [seats, setSeats] = useState([]);
   const [round, setRound] = useState(1);
-  // phase: BETTING | REVEAL
   const [phase, setPhase] = useState("BETTING");
   const [pot, setPot] = useState(0);
   const [currentBet, setCurrentBet] = useState(0);
@@ -89,7 +89,7 @@ export default function ThreeCardFlushGame({ game }) {
   const [result, setResult] = useState(null);
 
   const dealRound = useCallback((existingSeats, rNum, modeObj) => {
-    const deck = shuffleDeck(createDeck(rNum * 41 + Date.now() % 97));
+    const deck = shuffleDeck(createDeck(rNum * 41 + (Date.now() % 97)));
     let antePot = 0;
 
     const dealtSeats = existingSeats.map((s) => {
@@ -168,6 +168,17 @@ export default function ThreeCardFlushGame({ game }) {
     [deductCoins, playerName, dealRound]
   );
 
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(activeMode.opponents || 3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const openFinalModal = useCallback(
     (finalData) => {
       if (!finalData || result) return;
@@ -183,7 +194,6 @@ export default function ThreeCardFlushGame({ game }) {
     [result, activeMode.prizeCoins, recordMatch]
   );
 
-  // Conclude Round with True Split Pot + Side Bonus + 0-Chip Elimination!
   const concludeRound = useCallback(
     (currSeats, finalPot) => {
       let maxScore = -1;
@@ -231,14 +241,18 @@ export default function ThreeCardFlushGame({ game }) {
 
       const winnerNames =
         winners.length > 1
-          ? `Split Pot: ${winners.map((w) => (w.isUser ? "You" : w.shortName)).join(" & ")}`
+          ? `Split Pot: ${winners
+              .map((w) => (w.isUser ? "You" : w.shortName))
+              .join(" & ")}`
           : winners[0]?.isUser
           ? "You"
           : winners[0]?.shortName || "Winner";
 
       const bonusStr = userBonus > 0 ? ` (+${userBonus} Flush Bonus!)` : "";
       setRoundNote(
-        `${winnerNames} won ${finalPot} chips (${winners[0]?.eval?.label || "Uncontested"})!${bonusStr}`
+        `${winnerNames} won ${finalPot} chips (${
+          winners[0]?.eval?.label || "Uncontested"
+        })!${bonusStr}`
       );
 
       if (winSet.has("user")) soundFX.winFanfare();
@@ -246,12 +260,12 @@ export default function ThreeCardFlushGame({ game }) {
 
       const userOut = settled[0].chips <= 0;
       const aliveOpps = settled.slice(1).filter((s) => s.chips > 0);
-      const matchEnds = round >= activeMode.rounds || userOut || aliveOpps.length === 0;
+      const matchEnds =
+        round >= activeMode.rounds || userOut || aliveOpps.length === 0;
 
       if (matchEnds) {
         const ranked = [...settled].sort((a, b) => b.chips - a.chips);
-        const userWon =
-          !userOut && (aliveOpps.length === 0 || ranked[0].isUser);
+        const userWon = !userOut && (aliveOpps.length === 0 || ranked[0].isUser);
         setPendingFinal({
           won: userWon,
           title: userWon
@@ -272,7 +286,6 @@ export default function ThreeCardFlushGame({ game }) {
     [round, activeMode]
   );
 
-  // Auto-open Final Result after 3.3s reveal
   useEffect(() => {
     if (!pendingFinal || result) return;
     const t = setTimeout(() => openFinalModal(pendingFinal), 3300);
@@ -362,7 +375,8 @@ export default function ThreeCardFlushGame({ game }) {
       }
 
       const needsAction = finalSeats.filter(
-        (s) => !s.folded && !s.eliminated && !s.allIn && (!s.acted || s.bet < nextBet)
+        (s) =>
+          !s.folded && !s.eliminated && !s.allIn && (!s.acted || s.bet < nextBet)
       );
       if (needsAction.length === 0) {
         concludeRound(finalSeats, nextPot);
@@ -393,7 +407,6 @@ export default function ThreeCardFlushGame({ game }) {
     [phase, result, seats, pot, currentBet, activeMode, concludeRound]
   );
 
-  // Clean React User Timer
   const isUserTurn =
     !setupOpen &&
     !result &&
@@ -418,7 +431,6 @@ export default function ThreeCardFlushGame({ game }) {
     performBetAction(0, toCall === 0 ? "CALL" : "FOLD");
   }, [isUserTurn, turnTimer, currentBet, seats, performBetAction]);
 
-  // Opponents Turn-by-Turn AI
   useEffect(() => {
     if (
       setupOpen ||
@@ -448,7 +460,16 @@ export default function ThreeCardFlushGame({ game }) {
     }, 760);
 
     return () => clearTimeout(timer);
-  }, [setupOpen, result, phase, turnIndex, seats, currentBet, activeMode, performBetAction]);
+  }, [
+    setupOpen,
+    result,
+    phase,
+    turnIndex,
+    seats,
+    currentBet,
+    activeMode,
+    performBetAction,
+  ]);
 
   const user = seats[0];
   const userToCall = user ? Math.max(0, currentBet - user.bet) : 0;
@@ -467,9 +488,7 @@ export default function ThreeCardFlushGame({ game }) {
         folded={opp.folded || opp.eliminated}
         winner={phase === "REVEAL" && winnerIds.has(opp.id)}
         subtitle={`${opp.chips} chips`}
-        badgeText={
-          showFaceUp && opp.eval ? opp.eval.label : opp.action
-        }
+        badgeText={showFaceUp && opp.eval ? opp.eval.label : opp.action}
         badgeTone={
           showFaceUp
             ? "amber"
@@ -502,7 +521,8 @@ export default function ThreeCardFlushGame({ game }) {
       statusText={statusText}
       roundLabel={`R${round}/${activeMode.rounds} • ${activeMode.name}`}
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
     >
       {setupOpen && (
         <GameSetupModal
@@ -557,8 +577,9 @@ export default function ThreeCardFlushGame({ game }) {
         }
         bottomDock={
           user ? (
+            /* 3-Zone Pro Landscape Dock: Profile Left | CENTER CARDS | Actions Right */
             <div
-              className={`rounded-2xl bg-black/70 border px-2.5 py-1.5 flex flex-col sm:flex-row items-center justify-between gap-2 ${
+              className={`rounded-2xl bg-black/72 border px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-1.5 ${
                 phase === "REVEAL" && winnerIds.has("user")
                   ? "border-amber-400 ring-1 ring-amber-400"
                   : isUserTurn
@@ -566,15 +587,9 @@ export default function ThreeCardFlushGame({ game }) {
                   : "border-white/15"
               }`}
             >
-              {/* Left: User 3 Cards + Chips + Live Hand Rank */}
-              <div className="flex items-center gap-2.5">
-                <div className="flex items-center gap-1">
-                  {(user.hand || []).map((c) => (
-                    <PlayingCard key={c.id} card={c} size="md" animate="animate-deal" />
-                  ))}
-                </div>
-
-                <div className="text-[10px] sm:text-xs leading-tight">
+              {/* Zone 1 (Left): Profile, Chips & Bonus */}
+              <div className="flex items-center justify-between sm:justify-start gap-2 text-[10px] sm:text-xs leading-tight">
+                <div>
                   <div className="flex items-center gap-1.5">
                     <span className="font-black text-white">{user.shortName}</span>
                     {isUserTurn && (
@@ -590,34 +605,42 @@ export default function ThreeCardFlushGame({ game }) {
                     )}
                   </div>
                   <p className="text-amber-300 font-extrabold">{user.chips} chips</p>
-                  {userEval && (
-                    <div className="flex items-center gap-1">
-                      <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
-                        <Sparkles className="h-2.5 w-2.5" /> {userEval.label}
-                      </span>
-                      {sideBonusPreview > 0 && (
-                        <span className="rounded bg-amber-400 text-slate-950 px-1 text-[8px] font-black">
-                          +{sideBonusPreview}
-                        </span>
-                      )}
-                    </div>
-                  )}
                 </div>
+
+                {userEval && (
+                  <div className="flex items-center gap-1">
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 text-[9px] font-bold text-emerald-300">
+                      <Sparkles className="h-2.5 w-2.5" /> {userEval.label}
+                    </span>
+                    {sideBonusPreview > 0 && (
+                      <span className="rounded bg-amber-400 text-slate-950 px-1 text-[8px] font-black">
+                        +{sideBonusPreview}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Right: Turn-by-Turn Action Buttons */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {/* Zone 2 (CENTER): Prominent 3 Cards! */}
+              <div className="flex items-center justify-center gap-1.5">
+                {(user.hand || []).map((c) => (
+                  <PlayingCard key={c.id} card={c} size="md" animate="animate-deal" />
+                ))}
+              </div>
+
+              {/* Zone 3 (Right): Action Buttons */}
+              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1">
                 <button
                   onClick={() => performBetAction(0, "FOLD")}
                   disabled={!isUserTurn}
-                  className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-3 py-1.5 text-[11px] font-black text-white"
+                  className="rounded-lg bg-rose-900/90 hover:bg-rose-700 disabled:opacity-30 border border-rose-500/40 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black text-white"
                 >
                   Fold
                 </button>
                 <button
                   onClick={() => performBetAction(0, "CALL")}
                   disabled={!isUserTurn}
-                  className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 px-3.5 py-1.5 text-[11px] font-black text-slate-950"
+                  className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-30 px-3 py-1.5 text-[10px] sm:text-[11px] font-black text-slate-950"
                 >
                   {userToCall === 0
                     ? "Check"
@@ -630,7 +653,7 @@ export default function ThreeCardFlushGame({ game }) {
                     currentBet >= activeMode.maxBet ||
                     user.chips <= userToCall
                   }
-                  className="rounded-lg gk-btn-gold disabled:opacity-30 px-3 py-1.5 text-[11px] font-black"
+                  className="rounded-lg gk-btn-gold disabled:opacity-30 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black"
                 >
                   Raise +{activeMode.raiseStep}
                 </button>
@@ -641,7 +664,7 @@ export default function ThreeCardFlushGame({ game }) {
                     currentBet >= activeMode.maxBet ||
                     user.chips <= userToCall
                   }
-                  className="rounded-lg gk-btn-primary disabled:opacity-30 px-3 py-1.5 text-[11px] font-black text-white"
+                  className="rounded-lg gk-btn-primary disabled:opacity-30 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-black text-white"
                 >
                   Max ({activeMode.maxBet})
                 </button>
