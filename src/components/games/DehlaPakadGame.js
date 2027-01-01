@@ -6,6 +6,7 @@ import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
+import { pickLiveOpponents } from "@/data/players";
 import { useWallet } from "@/context/WalletContext";
 import {
   SUIT_SYMBOLS,
@@ -68,11 +69,11 @@ export default function DehlaPakadGame({ game }) {
   const [activeMode, setActiveMode] = useState(DEHLA_MODES[0]);
   const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
-  const [phase, setPhase] = useState("PLAYING"); // PLAYING | ROUND_SUMMARY
+  const [phase, setPhase] = useState("PLAYING");
 
   const [hands, setHands] = useState([[], [], [], []]);
   const [trumpSuit, setTrumpSuit] = useState(null);
-  const [hiddenHukumCard, setHiddenHukumCard] = useState(null); // For Hide-Hukum mode
+  const [hiddenHukumCard, setHiddenHukumCard] = useState(null);
 
   const [trickCards, setTrickCards] = useState([]);
   const [lastTrick, setLastTrick] = useState([]);
@@ -112,7 +113,6 @@ export default function DehlaPakadGame({ game }) {
       sortHandBySuit(deck.slice(39, 52)),
     ];
 
-    // In Hide-Hukum (Band) mode, pick a secret suit card from dealer's hand style preview (without reducing 13 cards)
     const secretCard = modeObj.hideMode
       ? dealt[(starter + 3) % 4][Math.floor(Math.random() * 13)]
       : null;
@@ -164,7 +164,17 @@ export default function DehlaPakadGame({ game }) {
     [deductCoins, playerName, dealRound]
   );
 
-  // Check if user is void in lead suit during Hide-Hukum mode (can tap to Reveal Band Hukum)
+  const handlePlayAgain = useCallback(() => {
+    setResult(null);
+    const freshOpps = pickLiveOpponents(3);
+    handleStartMatch({ mode: activeMode, opponents: freshOpps });
+  }, [activeMode, handleStartMatch]);
+
+  const handleSearchTable = useCallback(() => {
+    setResult(null);
+    setSetupOpen(true);
+  }, []);
+
   const userVoidInLead = useMemo(() => {
     if (
       phase !== "PLAYING" ||
@@ -216,7 +226,6 @@ export default function DehlaPakadGame({ game }) {
     (pIdx, card) => {
       soundFX.cardSnap();
 
-      // Dynamic Trump Reveal (Hide-Hukum OR Cut-Hukum)
       if (!trumpSuit && trickCards.length > 0) {
         const leadSuit = trickCards[0].card.suit;
         if (card.suit !== leadSuit) {
@@ -249,7 +258,6 @@ export default function DehlaPakadGame({ game }) {
     [trumpSuit, trickCards, activeMode.hideMode, hiddenHukumCard, players, revealHiddenHukum]
   );
 
-  // Clean Decoupled React Timer
   const isUserClock =
     !setupOpen && !result && phase === "PLAYING" && !resolving && turnIndex === 0;
 
@@ -266,7 +274,6 @@ export default function DehlaPakadGame({ game }) {
     if (legalCards.length > 0) playCard(0, legalCards[0]);
   }, [isUserClock, turnTimer, legalCards, playCard]);
 
-  // Resolve 4-Card Trick
   useEffect(() => {
     if (!resolving || trickCards.length !== 4) return;
 
@@ -402,7 +409,6 @@ export default function DehlaPakadGame({ game }) {
     recordMatch,
   ]);
 
-  // Smarter Trump-Saving Partner & Opponent AI
   useEffect(() => {
     if (
       setupOpen ||
@@ -426,7 +432,6 @@ export default function DehlaPakadGame({ game }) {
 
       let chosen = legal[0];
       if (trickCards.length === 0) {
-        // Lead Aces or safe low non-10 non-trump cards
         const aces = legal.filter((c) => c.value === 14 && c.suit !== trumpSuit);
         const safeLeads = legal.filter((c) => c.rank !== "10" && c.suit !== trumpSuit);
         chosen = aces.length
@@ -440,19 +445,27 @@ export default function DehlaPakadGame({ game }) {
         const tenCard = legal.find((c) => c.rank === "10");
 
         if (partnerWinning) {
-          // Feed a 10 safely if partner is winning with Ace/Trump, else dump lowest non-trump
-          if (tenCard && (currWin.card.value === 14 || currWin.card.suit === trumpSuit || trickCards.length === 3)) {
+          if (
+            tenCard &&
+            (currWin.card.value === 14 ||
+              currWin.card.suit === trumpSuit ||
+              trickCards.length === 3)
+          ) {
             chosen = tenCard;
           } else {
-            const nonTrumps = legal.filter((c) => c.suit !== trumpSuit && c.rank !== "10");
+            const nonTrumps = legal.filter(
+              (c) => c.suit !== trumpSuit && c.rank !== "10"
+            );
             chosen = (nonTrumps.length ? nonTrumps : legal).sort(
               (a, b) => a.value - b.value
             )[0];
           }
         } else {
-          // Opponents winning — aggressively fight if a 10 is on table!
           const sameSuitWin = legal.filter(
-            (c) => c.suit === leadSuit && currWin.card.suit === leadSuit && c.value > currWin.card.value
+            (c) =>
+              c.suit === leadSuit &&
+              currWin.card.suit === leadSuit &&
+              c.value > currWin.card.value
           );
           const trumpWins = trumpSuit
             ? legal.filter(
@@ -464,12 +477,15 @@ export default function DehlaPakadGame({ game }) {
 
           if (sameSuitWin.length > 0) {
             chosen = sameSuitWin.sort((a, b) => a.value - b.value)[0];
-          } else if (trumpWins.length > 0 && (hasTenOnTable || currWin.card.value >= 13)) {
-            // Save high trumps: use lowest winning trump!
+          } else if (
+            trumpWins.length > 0 &&
+            (hasTenOnTable || currWin.card.value >= 13)
+          ) {
             chosen = trumpWins.sort((a, b) => a.value - b.value)[0];
           } else {
-            // Dump lowest non-10, non-trump card
-            const safeDump = legal.filter((c) => c.rank !== "10" && c.suit !== trumpSuit);
+            const safeDump = legal.filter(
+              (c) => c.rank !== "10" && c.suit !== trumpSuit
+            );
             chosen = (safeDump.length ? safeDump : legal).sort(
               (a, b) => a.value - b.value
             )[0];
@@ -480,7 +496,17 @@ export default function DehlaPakadGame({ game }) {
     }, 640);
 
     return () => clearTimeout(timer);
-  }, [setupOpen, result, phase, resolving, turnIndex, hands, trickCards, trumpSuit, playCard]);
+  }, [
+    setupOpen,
+    result,
+    phase,
+    resolving,
+    turnIndex,
+    hands,
+    trickCards,
+    trumpSuit,
+    playCard,
+  ]);
 
   const cardFor = (idx) => trickCards.find((t) => t.playerIndex === idx)?.card;
 
@@ -506,7 +532,8 @@ export default function DehlaPakadGame({ game }) {
           : `${activeMode.hideMode ? "Band Hukum" : "Katte"} • R${round}/${activeMode.rounds}`
       }
       result={result}
-      onPlayAgain={() => setSetupOpen(true)}
+      onPlayAgain={handlePlayAgain}
+      onSearchTable={handleSearchTable}
       headerExtra={
         lastTrick.length === 4 ? (
           <button
@@ -530,8 +557,13 @@ export default function DehlaPakadGame({ game }) {
       {showLastTrick && lastTrick.length === 4 && (
         <div className="fixed top-11 right-3 z-40 rounded-xl bg-black/95 border border-amber-400/60 p-2.5 shadow-2xl animate-deal">
           <div className="flex items-center justify-between gap-4 mb-1.5">
-            <span className="text-[10px] font-black text-amber-300">Previous Trick</span>
-            <button onClick={() => setShowLastTrick(false)} className="text-slate-400 hover:text-white">
+            <span className="text-[10px] font-black text-amber-300">
+              Previous Trick
+            </span>
+            <button
+              onClick={() => setShowLastTrick(false)}
+              className="text-slate-400 hover:text-white"
+            >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -556,7 +588,6 @@ export default function DehlaPakadGame({ game }) {
               <Users className="h-3 w-3" /> Us: {roundStats.usTens}/4
             </span>
 
-            {/* Visual 4-Dehla Badges */}
             <div className="flex items-center gap-1 rounded-full bg-black/65 border border-white/15 px-2 py-0.5">
               {ALL_TENS.map((ten) => {
                 const owner = tenOwners[ten.suit];
@@ -595,7 +626,9 @@ export default function DehlaPakadGame({ game }) {
                 Round {round}/{activeMode.rounds} Complete!
               </p>
               <p className="mt-1 text-[11px] text-white">
-                Round Dehlas: Us <strong className="text-emerald-300">{roundStats.usTens}</strong> — Them{" "}
+                Round Dehlas: Us{" "}
+                <strong className="text-emerald-300">{roundStats.usTens}</strong> —
+                Them{" "}
                 <strong className="text-rose-300">{roundStats.themTens}</strong>
               </p>
               <p className="text-[10px] text-slate-300">
@@ -610,13 +643,12 @@ export default function DehlaPakadGame({ game }) {
             </div>
           ) : (
             <div className="flex flex-col items-center gap-1">
-              {/* Live Hukum Pill + Hide-Hukum Reveal Trigger */}
               <div className="flex items-center gap-1.5">
                 <span className="inline-flex items-center gap-1 rounded-full bg-black/70 border border-amber-400/50 px-2.5 py-0.5 text-[9px] sm:text-[10px] font-black text-amber-300">
                   {trumpSuit ? (
                     <>
-                      <Sparkles className="h-3 w-3" /> Hukum: {SUIT_SYMBOLS[trumpSuit]}{" "}
-                      {trumpSuit.toUpperCase()}
+                      <Sparkles className="h-3 w-3" /> Hukum:{" "}
+                      {SUIT_SYMBOLS[trumpSuit]} {trumpSuit.toUpperCase()}
                     </>
                   ) : activeMode.hideMode ? (
                     <>
@@ -639,7 +671,6 @@ export default function DehlaPakadGame({ game }) {
                 )}
               </div>
 
-              {/* 4-Card Trick Diamond */}
               <div className="grid grid-cols-3 grid-rows-3 items-center justify-items-center gap-1 w-44 sm:w-56">
                 <div className="col-start-2 row-start-1 min-h-[44px] flex items-center">
                   {cardFor(2) && (
