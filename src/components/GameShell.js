@@ -48,7 +48,6 @@ export default function GameShell({
   const [showEmotes, setShowEmotes] = useState(false);
   const [activeToast, setActiveToast] = useState("");
 
-  // Tracks dismissed result object so Play Again / Search Table NEVER get stuck behind the modal
   const [dismissedResultRef, setDismissedResultRef] = useState(null);
 
   useEffect(() => {
@@ -161,7 +160,6 @@ export default function GameShell({
       {/* Compact Pro Arena Top HUD */}
       <header className="shrink-0 z-30 border-b border-rose-500/25 bg-gradient-to-r from-[#1c0815] via-[#12060f] to-[#1c0815]">
         <div className="mx-auto max-w-7xl px-2 py-1 flex items-center justify-between gap-1.5">
-          {/* Left: Back + Game Title + Status */}
           <div className="flex items-center gap-1.5 min-w-0">
             <Link
               href="/"
@@ -189,11 +187,9 @@ export default function GameShell({
             </div>
           </div>
 
-          {/* Right HUD Controls */}
           <div className="flex items-center gap-1 shrink-0">
             {headerExtra}
 
-            {/* Live Mid-Game Search Table Button (Yellow Box Spot!) */}
             <button
               onClick={handleSearchTableClick}
               title="Search New Table / Switch Mode"
@@ -203,7 +199,6 @@ export default function GameShell({
               <span className="hidden sm:inline">Search Table</span>
             </button>
 
-            {/* Share / Friends Quick Button */}
             <button
               onClick={() => {
                 soundFX.chipClick();
@@ -215,7 +210,6 @@ export default function GameShell({
               <Share2 className="h-3 w-3" />
             </button>
 
-            {/* Coins Pill with Watch-Ad "+" Button */}
             <div className="flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/45 pl-2 pr-0.5 py-0.5 text-[10px] font-extrabold text-amber-300">
               <Coins className="h-3 w-3 text-amber-400" />
               <span>{coins.toLocaleString()}</span>
@@ -314,15 +308,12 @@ export default function GameShell({
         </div>
       )}
 
-      {/* Fixed-Viewport Table Stage */}
       <main className="gk-arena-stage flex-1 min-h-0 w-full mx-auto max-w-7xl px-1 sm:px-2 py-1 flex flex-col overflow-hidden">
         {children}
       </main>
 
-      {/* Watch Ad Modal */}
       <RewardAdModal open={showAdModal} onClose={() => setShowAdModal(false)} />
 
-      {/* Share & Friends Modal */}
       <ShareAndFriendsModal
         open={showShareModal}
         initialTab="share"
@@ -331,7 +322,6 @@ export default function GameShell({
         onClose={() => setShowShareModal(false)}
       />
 
-      {/* How to Play Modal */}
       {showRules && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3">
           <div className="w-full max-w-lg rounded-2xl border border-white/15 bg-[#190d16] p-4 shadow-2xl max-h-[90dvh] overflow-y-auto">
@@ -372,7 +362,7 @@ export default function GameShell({
         </div>
       )}
 
-      {/* Upgraded Result Overlay (Top Winner Strip + Full Scoreboard/Showdown Cards + Lobby / Search Table / Play Again!) */}
+      {/* Upgraded Result Overlay with Prominent Right-Side Won/Lost Points Box */}
       {showResultOverlay && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/88 backdrop-blur-md p-2 sm:p-4">
           <div className="w-full max-w-3xl rounded-2xl border border-amber-400/45 bg-gradient-to-b from-[#23101c] to-[#10070d] p-3 sm:p-4 shadow-2xl animate-deal max-h-[95dvh] flex flex-col gap-2.5 overflow-hidden">
@@ -416,27 +406,28 @@ export default function GameShell({
               )}
             </div>
 
-            {/* Middle Scrollable Area: Showdown Cards (Rummy) OR Scoreboard */}
+            {/* Middle Area: Visual Showdown Cards + Prominent Right-Side Points Badge */}
             <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1.5">
               {result.showdownHands && result.showdownHands.length > 0 ? (
                 result.showdownHands.map((playerRow, idx) => (
                   <div
                     key={playerRow.id || idx}
-                    className={`rounded-xl border p-2 flex flex-col gap-1.5 ${
+                    className={`rounded-xl border p-2 flex items-center justify-between gap-2.5 ${
                       playerRow.wonDeal
-                        ? "bg-emerald-950/55 border-emerald-400/50"
+                        ? "bg-emerald-950/60 border-emerald-400/55"
                         : playerRow.isUser
-                        ? "bg-amber-500/15 border-amber-400/40"
+                        ? "bg-amber-500/15 border-amber-400/45"
                         : "bg-black/45 border-white/10"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <div className="flex items-center gap-2 min-w-0">
+                    {/* Left/Center: Name + Arranged Card Groups */}
+                    <div className="flex-1 min-w-0 flex flex-col gap-1">
+                      <div className="flex items-center gap-2 min-w-0 text-[11px]">
                         <span className="font-black text-white truncate">
                           #{idx + 1} {playerRow.name}
                         </span>
                         <span
-                          className={`rounded-full px-2 py-[1px] text-[9px] font-black ${
+                          className={`rounded-full px-2 py-[1px] text-[9px] font-black shrink-0 ${
                             playerRow.wonDeal
                               ? "bg-emerald-500 text-slate-950"
                               : "bg-rose-500/25 text-rose-200 border border-rose-400/30"
@@ -445,55 +436,76 @@ export default function GameShell({
                           {playerRow.statusTag}
                         </span>
                       </div>
+
+                      <div className="flex flex-nowrap items-end gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                        {(playerRow.groups || []).map((grp, gIdx) => (
+                          <div
+                            key={gIdx}
+                            className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-black/40 px-1 py-0.5 border border-white/10"
+                          >
+                            <span
+                              className={`rounded px-1 text-[7px] font-black leading-tight ${
+                                grp.type === "PURE"
+                                  ? "bg-emerald-500 text-slate-950"
+                                  : grp.type === "SEQ"
+                                  ? "bg-sky-400 text-slate-950"
+                                  : grp.type === "SET"
+                                  ? "bg-violet-400 text-slate-950"
+                                  : grp.type === "JOKER"
+                                  ? "bg-amber-400 text-slate-950"
+                                  : "bg-rose-900/80 text-rose-200"
+                              }`}
+                            >
+                              {grp.type === "PURE"
+                                ? "PURE"
+                                : grp.type === "SEQ"
+                                ? "SEQ"
+                                : grp.type === "SET"
+                                ? "SET"
+                                : grp.type === "JOKER"
+                                ? "JOKER"
+                                : "PTS"}
+                            </span>
+                            <div className="flex items-center -space-x-2">
+                              {grp.cards.map((c) => (
+                                <PlayingCard
+                                  key={c.id}
+                                  card={c}
+                                  isWild={
+                                    !!result.wildRank && c.rank === result.wildRank
+                                  }
+                                  size="xs"
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Right Side (Exact Red-Circle Spot): Big Clear Won / Lost Points Box! */}
+                    <div
+                      className={`shrink-0 flex flex-col items-center justify-center rounded-xl border px-2.5 py-2 min-w-[82px] sm:min-w-[96px] text-center ${
+                        playerRow.wonDeal
+                          ? "bg-emerald-500/20 border-emerald-400/60"
+                          : "bg-rose-500/15 border-rose-400/35"
+                      }`}
+                    >
                       <span
-                        className={`font-mono font-black shrink-0 ${
+                        className={`text-sm sm:text-base font-mono font-black leading-none ${
                           playerRow.wonDeal ? "text-emerald-300" : "text-rose-300"
                         }`}
                       >
-                        {playerRow.pointsLabel}
+                        {playerRow.pointsBig || playerRow.pointsLabel}
                       </span>
-                    </div>
-
-                    {/* Visual Arranged Card Groups */}
-                    <div className="flex flex-nowrap items-end gap-2 overflow-x-auto no-scrollbar pb-0.5">
-                      {(playerRow.groups || []).map((grp, gIdx) => (
-                        <div
-                          key={gIdx}
-                          className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-black/40 px-1 py-0.5 border border-white/10"
-                        >
-                          <span
-                            className={`rounded px-1 text-[7px] font-black leading-tight ${
-                              grp.type === "PURE"
-                                ? "bg-emerald-500 text-slate-950"
-                                : grp.type === "SEQ"
-                                ? "bg-sky-400 text-slate-950"
-                                : grp.type === "SET"
-                                ? "bg-violet-400 text-slate-950"
-                                : "bg-rose-900/80 text-rose-200"
-                            }`}
-                          >
-                            {grp.type === "PURE"
-                              ? "PURE"
-                              : grp.type === "SEQ"
-                              ? "SEQ"
-                              : grp.type === "SET"
-                              ? "SET"
-                              : "PTS"}
-                          </span>
-                          <div className="flex items-center -space-x-2">
-                            {grp.cards.map((c) => (
-                              <PlayingCard
-                                key={c.id}
-                                card={c}
-                                isWild={
-                                  !!result.wildRank && c.rank === result.wildRank
-                                }
-                                size="xs"
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
+                      <span
+                        className={`mt-1 text-[8px] sm:text-[9px] font-black uppercase tracking-wide ${
+                          playerRow.wonDeal ? "text-amber-300" : "text-slate-300"
+                        }`}
+                      >
+                        {playerRow.pointsSub ||
+                          (playerRow.wonDeal ? "WON PTS" : "LOST PTS")}
+                      </span>
                     </div>
                   </div>
                 ))
@@ -523,7 +535,6 @@ export default function GameShell({
               )}
             </div>
 
-            {/* Bottom 3 Action Buttons: Lobby | Search Table | Play Again */}
             <div className="shrink-0 grid grid-cols-3 gap-2 pt-1 border-t border-white/10">
               <Link
                 href="/"
