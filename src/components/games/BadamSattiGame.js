@@ -48,6 +48,11 @@ const BADAM_MODES = [
 
 const TURN_SECONDS = 20;
 const GRID_SUITS = ["spades", "diamonds", "clubs", "hearts"];
+const GRID_13_STYLE = {
+  display: "grid",
+  gridTemplateColumns: "repeat(13, minmax(0, 1fr))",
+  gap: "2px",
+};
 
 const BS_VAL = {
   A: 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7,
@@ -85,37 +90,34 @@ function getPlayableBadamCards(hand, board) {
   });
 }
 
-// Wooden Opponent Avatar + Nameplate + Purple Card Count Badge (Exact Reference Style)
 function WoodOpponentSeat({ player, cardCount, active, timer }) {
   if (!player) return null;
   return (
     <div className="flex flex-col items-center select-none">
-      {/* Circular Avatar with Active Green Countdown Overlay */}
       <div
-        className={`relative h-9 w-9 sm:h-11 sm:w-11 rounded-full border-2 shadow-lg flex items-center justify-center font-black text-white text-xs sm:text-sm bg-gradient-to-br ${
+        className={`relative h-8 w-8 sm:h-10 sm:w-10 rounded-full border-2 shadow-lg flex items-center justify-center font-black text-white text-[10px] sm:text-xs bg-gradient-to-br ${
           player.avatarColor
         } ${
           active
-            ? "border-lime-400 ring-2 ring-lime-400/70"
+            ? "border-lime-400 ring-2 ring-lime-400/75"
             : "border-[#d8a76e]"
         }`}
       >
         {player.initials}
         {active && (
-          <div className="absolute inset-0 rounded-full bg-emerald-500/80 flex items-center justify-center text-white font-black text-sm sm:text-base drop-shadow">
+          <div className="absolute inset-0 rounded-full bg-emerald-500/85 flex items-center justify-center text-white font-black text-xs sm:text-sm drop-shadow">
             {timer}
           </div>
         )}
       </div>
 
-      {/* Wooden Nameplate + Slanted Purple Card-Count Pill */}
       <div className="-mt-1.5 flex items-center">
-        <div className="rounded-md bg-gradient-to-b from-[#693b20] to-[#4a2612] border border-[#b9824f] px-2 py-[2px] shadow-md max-w-[92px] sm:max-w-[116px]">
-          <p className="truncate text-[9px] sm:text-[10px] font-black text-amber-100 leading-tight">
+        <div className="rounded-md bg-gradient-to-b from-[#693b20] to-[#4a2612] border border-[#b9824f] px-1.5 py-[1px] shadow-md max-w-[82px] sm:max-w-[112px]">
+          <p className="truncate text-[8px] sm:text-[10px] font-black text-amber-100 leading-tight">
             {player.shortName}
           </p>
         </div>
-        <div className="-ml-1 rotate-6 rounded-[4px] bg-gradient-to-b from-fuchsia-500 to-purple-800 border border-fuchsia-200/80 px-1.5 py-[2px] shadow text-[9px] sm:text-[10px] font-black text-white leading-none">
+        <div className="-ml-1 rotate-6 rounded-[4px] bg-gradient-to-b from-fuchsia-500 to-purple-800 border border-fuchsia-200/80 px-1 py-[1px] shadow text-[8px] sm:text-[10px] font-black text-white leading-none">
           {cardCount}
         </div>
       </div>
@@ -435,16 +437,16 @@ export default function BadamSattiGame({ game }) {
         />
       )}
 
-      {/* Exact Warm Wooden Round Table Lounge Design */}
+      {/* Exact Wooden Round Table Layout (Fits Portrait & Landscape cleanly!) */}
       <div
-        className="flex-1 min-h-0 w-full rounded-[26px] border-[4px] border-[#3d1e0c] shadow-[inset_0_0_50px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col justify-between px-1.5 sm:px-4 py-1"
+        className="flex-1 min-h-0 w-full rounded-[24px] border-[4px] border-[#3d1e0c] shadow-[inset_0_0_50px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col justify-between px-1.5 sm:px-4 py-1"
         style={{
           background:
             "radial-gradient(ellipse at center, #a96939 0%, #834920 62%, #47220c 100%)",
         }}
       >
-        {/* Top Opponent Arc: Left, Top-Center, Right */}
-        <div className="shrink-0 w-full max-w-3xl mx-auto grid grid-cols-3 items-end gap-1 pt-0.5">
+        {/* 1. Top 3 Opponents Arc */}
+        <div className="shrink-0 w-full max-w-3xl mx-auto grid grid-cols-3 items-end gap-1">
           <div className="flex justify-start pl-1 sm:pl-4">
             <WoodOpponentSeat
               player={players[1]}
@@ -453,7 +455,7 @@ export default function BadamSattiGame({ game }) {
               timer={turnTimer}
             />
           </div>
-          <div className="flex justify-center -mt-1">
+          <div className="flex justify-center">
             <WoodOpponentSeat
               player={players[2]}
               cardCount={hands[2]?.length || 0}
@@ -471,8 +473,8 @@ export default function BadamSattiGame({ game }) {
           </div>
         </div>
 
-        {/* Center Deep-Green 4x13 Playing Card Felt Board */}
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center my-0.5">
+        {/* 2. Center Deep-Green 4x13 Playing Card Felt Board (Guaranteed 13 Columns!) */}
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center my-0.5 overflow-hidden">
           {phase === "ROUND_SUMMARY" ? (
             <div className="w-full max-w-xs sm:max-w-sm rounded-2xl bg-[#2a1409]/95 border-2 border-[#d49a5d] p-3 text-center animate-deal shadow-2xl">
               <p className="text-xs sm:text-sm font-black text-amber-300">
@@ -503,9 +505,9 @@ export default function BadamSattiGame({ game }) {
               </button>
             </div>
           ) : (
-            <div className="relative w-full max-w-[660px] rounded-xl border-y-[3px] border-x-[2px] border-[#3c210e] bg-gradient-to-b from-[#0b4b25] via-[#176e38] to-[#2e8d44] px-1 sm:px-2 py-1 shadow-[inset_0_0_24px_rgba(0,0,0,0.45),0_6px_18px_rgba(0,0,0,0.45)]">
-              {/* Top "pts." Header Row (10, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13) */}
-              <div className="grid grid-cols-13 gap-[2px] sm:gap-[3px] mb-[2px]">
+            <div className="relative w-full max-w-[640px] rounded-xl border-y-[3px] border-x-[2px] border-[#3c210e] bg-gradient-to-b from-[#0b4b25] via-[#176e38] to-[#2e8d44] px-1 sm:px-2 py-1 shadow-[inset_0_0_22px_rgba(0,0,0,0.45),0_6px_18px_rgba(0,0,0,0.45)]">
+              {/* Top "pts." Header Row (Inline 13-Column Grid) */}
+              <div style={GRID_13_STYLE} className="mb-[2px]">
                 {ALL_VALS.map((v) => {
                   const rank = VAL_TO_RANK[v];
                   const showPtsTag = v === 1 || v === 7 || v === 13;
@@ -515,7 +517,7 @@ export default function BadamSattiGame({ game }) {
                       className="flex flex-col items-center justify-end leading-none"
                     >
                       {showPtsTag && (
-                        <span className="text-[6px] sm:text-[7px] font-bold text-emerald-200/75 leading-none">
+                        <span className="text-[6px] sm:text-[7px] font-bold text-emerald-200/80 leading-none">
                           pts.
                         </span>
                       )}
@@ -527,18 +529,15 @@ export default function BadamSattiGame({ game }) {
                 })}
               </div>
 
-              {/* 4 Suit Rows x 13 Real Card Slots */}
-              <div className="space-y-[2px] sm:space-y-[3px]">
+              {/* 4 Suit Rows x 13 Real Card Tiles (Inline 13-Column Grid) */}
+              <div className="flex flex-col gap-[2px]">
                 {GRID_SUITS.map((suit) => {
                   const row = board[suit];
                   const isRed = suit === "hearts" || suit === "diamonds";
                   const sym = SUIT_SYMBOLS[suit];
 
                   return (
-                    <div
-                      key={suit}
-                      className="grid grid-cols-13 gap-[2px] sm:gap-[3px]"
-                    >
+                    <div key={suit} style={GRID_13_STYLE}>
                       {ALL_VALS.map((v) => {
                         const rank = VAL_TO_RANK[v];
                         const placed = !!row && v >= row.low && v <= row.high;
@@ -555,7 +554,7 @@ export default function BadamSattiGame({ game }) {
                           return (
                             <div
                               key={v}
-                              className={`h-[26px] sm:h-[34px] rounded-[4px] bg-gradient-to-b from-white to-slate-100 border border-slate-300 shadow-sm flex flex-col items-start justify-between p-[2px] leading-none font-black select-none animate-play ${
+                              className={`h-[23px] sm:h-[27px] md:h-[34px] rounded-[3px] sm:rounded-[4px] bg-gradient-to-b from-[#fffdf8] to-[#f1ece1] border border-[#c7beae] shadow-sm flex flex-col items-start justify-between px-[2px] py-[1px] leading-none font-black select-none animate-play ${
                                 isRed ? "text-rose-600" : "text-slate-900"
                               }`}
                             >
@@ -577,12 +576,12 @@ export default function BadamSattiGame({ game }) {
                             onClick={() =>
                               matchUserCard && executePlay(0, matchUserCard)
                             }
-                            className={`h-[26px] sm:h-[34px] rounded-[4px] border flex flex-col items-start justify-between p-[2px] leading-none font-black transition select-none ${
+                            className={`h-[23px] sm:h-[27px] md:h-[34px] rounded-[3px] sm:rounded-[4px] border flex flex-col items-start justify-between px-[2px] py-[1px] leading-none font-black transition select-none ${
                               matchUserCard
-                                ? "border-lime-300 bg-[#0c4d24] text-white ring-1 ring-lime-300/80 shadow-md cursor-pointer hover:brightness-110"
+                                ? "border-lime-300 bg-[#0c4d24] text-white ring-1 ring-lime-300/90 shadow-md cursor-pointer hover:brightness-110"
                                 : isFrontierSlot
                                 ? "border-emerald-300/45 bg-[#0a4420]/90 text-emerald-100/90 cursor-default"
-                                : "border-emerald-200/15 bg-[#19743b]/55 text-emerald-100/35 cursor-default"
+                                : "border-emerald-200/20 bg-[#19743b]/55 text-emerald-100/40 cursor-default"
                             }`}
                           >
                             <span className="text-[8px] sm:text-[10px] tracking-tighter leading-none">
@@ -594,8 +593,8 @@ export default function BadamSattiGame({ game }) {
                                   ? "text-lime-300"
                                   : isFrontierSlot
                                   ? isRed
-                                    ? "text-rose-300/80"
-                                    : "text-emerald-200/80"
+                                    ? "text-rose-300/85"
+                                    : "text-emerald-200/85"
                                   : isRed
                                   ? "text-rose-300/30"
                                   : "text-emerald-200/30"
@@ -611,10 +610,10 @@ export default function BadamSattiGame({ game }) {
                 })}
               </div>
 
-              {/* Exact Reference "NO PLAYABLE CARDS" Wooden Banner */}
+              {/* Exact "NO PLAYABLE CARDS" Wooden Banner */}
               {noPlayableTurn && (
-                <div className="pointer-events-none absolute -bottom-2.5 left-1/2 -translate-x-1/2 z-20 rounded-lg bg-gradient-to-b from-[#4a2613] to-[#2e1508] border-2 border-[#a56f3f] px-4 py-0.5 shadow-xl animate-deal">
-                  <span className="text-[9px] sm:text-[11px] font-black tracking-wider text-amber-100 uppercase whitespace-nowrap">
+                <div className="pointer-events-none absolute -bottom-2.5 left-1/2 -translate-x-1/2 z-20 rounded-lg bg-gradient-to-b from-[#4a2613] to-[#2e1508] border-2 border-[#a56f3f] px-3.5 py-0.5 shadow-xl animate-deal">
+                  <span className="text-[9px] sm:text-[10px] font-black tracking-wider text-amber-100 uppercase whitespace-nowrap">
                     NO PLAYABLE CARDS
                   </span>
                 </div>
@@ -623,9 +622,8 @@ export default function BadamSattiGame({ game }) {
           )}
         </div>
 
-        {/* Bottom Section: User Hand + CANCEL/PLAY or PASS + Wooden Player Plaque */}
+        {/* 3. Bottom Dock: Single-Line User Cards + CANCEL/PLAY or PASS + Wooden Player Plaque */}
         <div className="shrink-0 w-full max-w-3xl mx-auto flex flex-col items-center gap-1">
-          {/* Single-Line User Cards Row */}
           <div className="gk-hand-row !pt-2 !pb-0">
             {hands[0].map((card) => {
               const valid = legalIds.has(card.id);
@@ -642,7 +640,6 @@ export default function BadamSattiGame({ game }) {
                   onClick={() => {
                     if (!valid) return;
                     if (isSelected) {
-                      // Second tap plays immediately!
                       executePlay(0, card);
                     } else {
                       soundFX.cardSnap();
@@ -654,25 +651,23 @@ export default function BadamSattiGame({ game }) {
             })}
           </div>
 
-          {/* Exact Action Row + Wooden Player Plaque */}
-          <div className="w-full flex flex-wrap items-center justify-between gap-2 px-1">
-            {/* Left/Center Wooden Player Plaque (Green pts. box + Avatar + Timer + Purple Card Stack) */}
-            <div className="mx-auto sm:mx-0 flex items-center gap-2 rounded-xl bg-gradient-to-b from-[#6d3e21] to-[#492511] border-2 border-[#c28b57] px-2 py-1 shadow-lg">
-              {/* Green pts. Tile */}
-              <div className="rounded-md bg-gradient-to-b from-[#2f7b2a] to-[#1e571b] border-2 border-[#efe3c8] px-2 py-0.5 text-center leading-none shadow-inner min-w-[38px]">
-                <span className="block text-xs sm:text-sm font-black text-white">
+          {/* Action Row + Wooden Player Plaque */}
+          <div className="w-full flex items-center justify-between gap-2 px-1">
+            {/* Wooden Player Plaque (Green pts. tile + Avatar/Timer + Name + Purple Cards Badge) */}
+            <div className="flex items-center gap-1.5 sm:gap-2 rounded-xl bg-gradient-to-b from-[#6d3e21] to-[#492511] border-2 border-[#c28b57] px-2 py-0.5 shadow-lg">
+              <div className="rounded-md bg-gradient-to-b from-[#2f7b2a] to-[#1e571b] border border-[#efe3c8] px-1.5 py-0.5 text-center leading-none shadow-inner min-w-[34px]">
+                <span className="block text-[11px] sm:text-xs font-black text-white">
                   {userHandPts}
                 </span>
-                <span className="block text-[7px] font-bold text-lime-200">
+                <span className="block text-[6px] font-bold text-lime-200">
                   pts.
                 </span>
               </div>
 
-              {/* Circular Avatar + Live Green Timer */}
               <div
-                className={`relative h-8 w-8 rounded-full bg-gradient-to-br from-amber-400 to-rose-600 border-2 flex items-center justify-center text-[10px] font-black text-slate-950 shadow ${
+                className={`relative h-7 w-7 sm:h-8 sm:w-8 rounded-full bg-gradient-to-br from-amber-400 to-rose-600 border-2 flex items-center justify-center text-[9px] sm:text-[10px] font-black text-slate-950 shadow ${
                   isUserClock
-                    ? "border-lime-400 ring-2 ring-lime-400/70"
+                    ? "border-lime-400 ring-2 ring-lime-400/75"
                     : "border-[#e5ba82]"
                 }`}
               >
@@ -685,28 +680,27 @@ export default function BadamSattiGame({ game }) {
               </div>
 
               <div className="leading-tight">
-                <p className="text-[10px] sm:text-xs font-black text-amber-100 max-w-[90px] truncate">
+                <p className="text-[9px] sm:text-xs font-black text-amber-100 max-w-[80px] sm:max-w-[105px] truncate">
                   {playerName}
                 </p>
                 {(activeMode.rounds > 1 || activeMode.pointLimit > 0) && (
-                  <p className="text-[8px] font-bold text-amber-300">
+                  <p className="text-[7px] sm:text-[8px] font-bold text-amber-300">
                     Tot: {totalPenaltyPts[0]} pts
                   </p>
                 )}
               </div>
 
-              {/* Purple Card Count Stack */}
-              <div className="rotate-6 rounded-[5px] bg-gradient-to-b from-fuchsia-500 to-purple-800 border border-fuchsia-200 px-2 py-1 shadow text-[10px] sm:text-xs font-black text-white leading-none">
+              <div className="rotate-6 rounded-[4px] bg-gradient-to-b from-fuchsia-500 to-purple-800 border border-fuchsia-200 px-1.5 py-0.5 shadow text-[9px] sm:text-[11px] font-black text-white leading-none">
                 {hands[0]?.length || 0}
               </div>
             </div>
 
-            {/* Right: Exact CANCEL + PLAY (or PASS) Buttons */}
-            <div className="mx-auto sm:mx-0 flex items-center gap-2">
+            {/* Right: CANCEL / PLAY or PASS Button */}
+            <div className="flex items-center gap-1.5 sm:gap-2">
               {noPlayableTurn ? (
                 <button
                   onClick={() => handlePass(0)}
-                  className="rounded-xl bg-gradient-to-b from-[#49b3c4] to-[#287b8c] hover:brightness-110 border-2 border-[#d4f2f7] px-6 py-1.5 text-xs sm:text-sm font-black tracking-wide text-white shadow-lg active:scale-95 transition"
+                  className="rounded-xl bg-gradient-to-b from-[#49b3c4] to-[#287b8c] hover:brightness-110 border-2 border-[#d4f2f7] px-5 py-1 text-xs sm:text-sm font-black tracking-wide text-white shadow-lg active:scale-95 transition"
                 >
                   PASS
                 </button>
@@ -717,22 +711,22 @@ export default function BadamSattiGame({ game }) {
                       soundFX.chipClick();
                       setSelectedCardId(null);
                     }}
-                    className="rounded-xl bg-gradient-to-b from-[#a79c8e] to-[#746b5f] hover:brightness-110 border-2 border-[#efe6d8] px-4 py-1.5 text-xs font-black text-white shadow-lg active:scale-95 transition"
+                    className="rounded-xl bg-gradient-to-b from-[#a79c8e] to-[#746b5f] hover:brightness-110 border-2 border-[#efe6d8] px-3.5 py-1 text-[11px] sm:text-xs font-black text-white shadow-lg active:scale-95 transition"
                   >
                     CANCEL
                   </button>
                   <button
                     onClick={() => executePlay(0, selectedCard)}
-                    className="rounded-xl bg-gradient-to-b from-[#a3d936] to-[#5a9614] hover:brightness-110 border-2 border-[#eef9c9] px-5 py-1.5 text-xs font-black text-white shadow-lg active:scale-95 transition"
+                    className="rounded-xl bg-gradient-to-b from-[#a3d936] to-[#5a9614] hover:brightness-110 border-2 border-[#eef9c9] px-4 py-1 text-[11px] sm:text-xs font-black text-white shadow-lg active:scale-95 transition"
                   >
                     PLAY
                   </button>
                 </>
               ) : (
-                <span className="rounded-full bg-black/45 border border-amber-300/35 px-3 py-1 text-[10px] font-bold text-amber-100">
+                <span className="rounded-full bg-black/45 border border-amber-300/35 px-2.5 py-1 text-[9px] sm:text-[10px] font-bold text-amber-100">
                   {turnIndex === 0
-                    ? `Tap any highlighted card (${legalUserCards.length})`
-                    : `${players[turnIndex]?.shortName || "Opponent"}'s turn...`}
+                    ? `Tap card (${legalUserCards.length})`
+                    : `${players[turnIndex]?.shortName || "Opp"}'s turn...`}
                 </span>
               )}
             </div>
