@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, Clock, Eye, X } from "lucide-react";
+import { ArrowRight, Award, Clock, Eye, X } from "lucide-react";
 import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
+import HandRankingModal from "@/components/HandRankingModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { pickLiveOpponents } from "@/data/players";
@@ -68,6 +69,7 @@ export default function CallBreakGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
   const [setupOpen, setSetupOpen] = useState(true);
+  const [showHandRanks, setShowHandRanks] = useState(false);
   const [activeMode, setActiveMode] = useState(CALL_BREAK_MODES[0]);
   const [players, setPlayers] = useState([]);
   const [round, setRound] = useState(1);
@@ -430,7 +432,6 @@ export default function CallBreakGame({ game }) {
   const cardOnTable = (pIdx) =>
     trickCards.find((t) => t.playerIndex === pIdx)?.card;
 
-  // Clear "Bid: X | Won: Y" display right next to every opponent avatar!
   const renderOppSeat = (opp, pIdx, align) => {
     if (!opp) return null;
     const bidVal = bids[pIdx];
@@ -446,7 +447,7 @@ export default function CallBreakGame({ game }) {
         badgeText={
           bidVal !== null
             ? `BID ${bidVal} • TOT ${totalScores[pIdx]}`
-            : `BIDDING...`
+            : "BIDDING..."
         }
         badgeTone={bidVal !== null ? "amber" : "sky"}
       />
@@ -462,15 +463,29 @@ export default function CallBreakGame({ game }) {
       onPlayAgain={handlePlayAgain}
       onSearchTable={handleSearchTable}
       headerExtra={
-        lastTrick.length === 4 ? (
+        <div className="flex items-center gap-1">
           <button
-            onClick={() => setShowLastTrick((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 px-2 py-1 text-[9px] font-bold text-amber-300"
+            onClick={() => {
+              soundFX.chipClick();
+              setShowHandRanks(true);
+            }}
+            title="Winning Cards Hand Ranking"
+            className="h-7 px-2 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/50 text-amber-200 inline-flex items-center gap-1 text-[9px] font-black transition"
           >
-            <Eye className="h-3 w-3" />
-            <span className="hidden sm:inline">Last Hand</span>
+            <Award className="h-3 w-3 text-amber-300" />
+            <span className="hidden sm:inline">Hand Ranking</span>
           </button>
-        ) : null
+
+          {lastTrick.length === 4 && (
+            <button
+              onClick={() => setShowLastTrick((v) => !v)}
+              className="h-7 px-2 inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-[9px] font-bold text-amber-300"
+            >
+              <Eye className="h-3 w-3" />
+              <span className="hidden sm:inline">Last Hand</span>
+            </button>
+          )}
+        </div>
       }
     >
       {setupOpen && (
@@ -480,6 +495,12 @@ export default function CallBreakGame({ game }) {
           onStartMatch={handleStartMatch}
         />
       )}
+
+      <HandRankingModal
+        open={showHandRanks}
+        onClose={() => setShowHandRanks(false)}
+        showCallBreakTab
+      />
 
       {showLastTrick && lastTrick.length === 4 && (
         <div className="fixed top-11 right-3 z-40 rounded-xl bg-black/95 border border-amber-400/60 p-2.5 shadow-2xl animate-deal">
@@ -561,7 +582,9 @@ export default function CallBreakGame({ game }) {
                         p.isUser ? "text-amber-200 font-bold" : "text-slate-200"
                       }`}
                     >
-                      <td className="py-1 truncate max-w-[90px]">{p.shortName}</td>
+                      <td className="py-1 truncate max-w-[90px]">
+                        {p.shortName}
+                      </td>
                       {roundHistory.map((rh, rIdx) => (
                         <td
                           key={rIdx}
