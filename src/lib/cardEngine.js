@@ -41,7 +41,6 @@ export function createDeck(deckIndex = 0) {
   return deck;
 }
 
-// 52 Cards + 1 Printed Joker per deck (Standard Indian Rummy 2 decks = 106 cards)
 export function createDeckWithJokers(deckIndex = 0) {
   const deck = createDeck(deckIndex);
   deck.push({
@@ -136,7 +135,6 @@ export function evaluateThreeCardHand(cards) {
   };
 }
 
-// Evaluates 3 cards with an active Wild Joker Rank (Win Patti Joker Mode)
 export function evaluateThreeCardWithJoker(cards, jokerRank = null) {
   if (!jokerRank || !cards || cards.length !== 3) return evaluateThreeCardHand(cards);
   const jokers = cards.filter((c) => c.rank === jokerRank);
@@ -159,7 +157,6 @@ export function evaluateThreeCardWithJoker(cards, jokerRank = null) {
     return { ...best, label: `${best.label} (Joker)` };
   }
 
-  // 2 Jokers + 1 regular card -> Guaranteed Trail of that card's rank!
   const targetVal = regulars[0].value;
   return {
     rank: 6,
@@ -169,7 +166,7 @@ export function evaluateThreeCardWithJoker(cards, jokerRank = null) {
 }
 
 // ==========================================
-// 2. POKER EVALUATOR + FIXED PRE-FLOP STRENGTH
+// 2. POKER EVALUATOR + PRE-FLOP STRENGTH
 // ==========================================
 export function evaluatePreFlopStrength(holeCards) {
   if (!holeCards || holeCards.length < 2) return 25;
@@ -365,7 +362,7 @@ export function determineTrickWinner(trickCards, trumpSuit = "spades") {
 }
 
 // ==========================================
-// 4. RUMMY MELD EVALUATOR (Supports Wild + Printed Jokers)
+// 4. RUMMY MELD EVALUATOR (Supports Lone Leftover Jokers as Valid!)
 // ==========================================
 function isJokerCard(c, wildRank) {
   return !!c.isPrintedJoker || c.suit === "joker" || (wildRank && c.rank === wildRank);
@@ -448,6 +445,10 @@ export function evaluateRummyGroups(groups, wildRank) {
     if (isValidSet(group, wildRank)) {
       return { cards: group, type: "SET", valid: true };
     }
+    // Lone 1 or 2 Joker cards left over after all valid melds are formed count as valid 0-pt JOKER!
+    if (group.length >= 1 && group.every((c) => isJokerCard(c, wildRank))) {
+      return { cards: group, type: "JOKER", valid: true };
+    }
     return { cards: group, type: "INVALID", valid: false };
   });
 
@@ -456,6 +457,7 @@ export function evaluateRummyGroups(groups, wildRank) {
   analyzed.forEach((g) => {
     const countsAsValid =
       g.type === "PURE" ||
+      g.type === "JOKER" ||
       (g.type === "SEQ" && pureSeqCount >= 1) ||
       (g.type === "SET" && hasRequiredSequences);
     if (!countsAsValid) {
@@ -472,6 +474,7 @@ export function evaluateRummyGroups(groups, wildRank) {
     pureSeqCount,
     seqCount,
     deadwood: Math.min(80, deadwood),
-    canDeclare: hasRequiredSequences && deadwood === 0 && analyzed.every((g) => g.valid),
+    canDeclare:
+      hasRequiredSequences && deadwood === 0 && analyzed.every((g) => g.valid),
   };
 }
