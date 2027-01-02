@@ -14,6 +14,7 @@ import {
   Send,
   Shuffle,
   Sparkles,
+  Trophy,
   XCircle,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
@@ -124,7 +125,10 @@ function smartOrganizeRummyHand(cards, wildRank) {
 
         let run = [];
         for (let i = 0; i < unique.length; i++) {
-          if (run.length === 0 || unique[i].value === run[run.length - 1].value + 1) {
+          if (
+            run.length === 0 ||
+            unique[i].value === run[run.length - 1].value + 1
+          ) {
             run.push(unique[i]);
           } else {
             if (run.length >= 3) break;
@@ -264,7 +268,7 @@ export default function RummyGame({ game }) {
   const [oppHands, setOppHands] = useState({});
   const [selectedIds, setSelectedIds] = useState([]);
 
-  // Zero-Hang 60fps Drag-and-Drop (Direct DOM GPU translate3d for ghost card!)
+  // Zero-Hang 60fps Drag-and-Drop
   const [draggingCard, setDraggingCard] = useState(null);
   const [hoverZoneKey, setHoverZoneKey] = useState("");
   const ghostRef = useRef(null);
@@ -277,6 +281,7 @@ export default function RummyGame({ game }) {
   const [phase, setPhase] = useState("DRAW");
   const [declaringPlayer, setDeclaringPlayer] = useState(null);
   const [dealSummaryRows, setDealSummaryRows] = useState([]);
+  const [dealSummaryHeadline, setDealSummaryHeadline] = useState("");
   const [turnCount, setTurnCount] = useState(0);
   const [turnTimer, setTurnTimer] = useState(TURN_SECONDS);
   const [statusText, setStatusText] = useState("Select a Rummy mode to start...");
@@ -316,6 +321,7 @@ export default function RummyGame({ game }) {
     setPhase("DRAW");
     setDeclaringPlayer(null);
     setDealSummaryRows([]);
+    setDealSummaryHeadline("");
     setTurnCount(0);
     setTurnTimer(TURN_SECONDS);
     setStatusText(
@@ -380,7 +386,6 @@ export default function RummyGame({ game }) {
     return evaluateRummyGroups(userGroups, wildCard.rank);
   }, [userGroups, wildCard]);
 
-  // Discarded Cards Grouped by Suit for the Right-Sliding ">" Drawer
   const groupedDiscards = useMemo(() => {
     const buckets = [
       { key: "spades", label: "♠", isRed: false, cards: [] },
@@ -424,7 +429,7 @@ export default function RummyGame({ game }) {
   };
 
   // ==========================================
-  // SETTLE DEAL + SHOW WINNER WON POINTS (+XXX pts) & ALL CARDS
+  // SETTLE DEAL + SHOW WINNER WON POINTS & ALL CARDS
   // ==========================================
   const concludeDeal = useCallback(
     (winnerId, userDealPts, headlineReason) => {
@@ -465,7 +470,6 @@ export default function RummyGame({ game }) {
 
       setPlayers(updatedPlayers);
 
-      // Total Points Won by Winner = Sum of all Losers' Points!
       const totalWonPoints = updatedPlayers.reduce(
         (sum, p) => sum + (p.id === winnerId ? 0 : dealScores[p.id] || 0),
         0
@@ -506,6 +510,9 @@ export default function RummyGame({ game }) {
         });
 
       setDealSummaryRows(showdownHands);
+      setDealSummaryHeadline(
+        `${headlineReason} • Winner took +${totalWonPoints} pts`
+      );
 
       const userObj = updatedPlayers[0];
       const survivingOpps = updatedPlayers.slice(1).filter((p) => !p.eliminated);
@@ -891,7 +898,6 @@ export default function RummyGame({ game }) {
     };
     dragSessionRef.current = session;
 
-    // Press & hold slightly (160ms) smoothly lifts card into drag mode!
     holdTimerRef.current = setTimeout(() => {
       if (dragSessionRef.current === session && !session.active) {
         activateDragSession(session);
@@ -930,7 +936,6 @@ export default function RummyGame({ game }) {
       const dy = e.clientY - session.startY;
 
       if (!session.active) {
-        // Quick sideways swipe -> let the card tray scroll smoothly without hijacking!
         if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
           if (holdTimerRef.current) {
             clearTimeout(holdTimerRef.current);
@@ -939,7 +944,6 @@ export default function RummyGame({ game }) {
           dragSessionRef.current = null;
           return;
         }
-        // Pull clearly upward -> immediately lift card into drag mode!
         if (dy < -14) {
           if (holdTimerRef.current) {
             clearTimeout(holdTimerRef.current);
@@ -951,12 +955,10 @@ export default function RummyGame({ game }) {
         }
       }
 
-      // Direct GPU transform update (ZERO React re-render during drag -> NO HANG!)
       if (ghostRef.current) {
         ghostRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -62%) scale(1.08) rotate(-3deg)`;
       }
 
-      // Lightweight throttled drop-zone highlight check
       const now = performance.now();
       if (now - lastHoverCheckRef.current > 70) {
         lastHoverCheckRef.current = now;
@@ -1011,7 +1013,6 @@ export default function RummyGame({ game }) {
     moveDraggedCardToGroup,
   ]);
 
-  // Clean Decoupled React Turn Timer
   const isUserClockActive =
     !setupOpen &&
     !result &&
@@ -1213,7 +1214,152 @@ export default function RummyGame({ game }) {
         />
       )}
 
-      {/* GPU-Accelerated Floating Drag Card (60fps Zero-Hang!) */}
+      {/* FULL-SCREEN DEAL SHOWDOWN OVERLAY (Landscape & Portrait Zero Cutoff — Next Deal Button Always Visible!) */}
+      {phase === "DEAL_SUMMARY" && !result && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4">
+          <div className="w-full max-w-3xl rounded-2xl border border-amber-400/50 bg-gradient-to-b from-[#23101c] to-[#10070d] p-2.5 sm:p-4 shadow-2xl animate-deal max-h-[94dvh] flex flex-col gap-2 overflow-hidden">
+            {/* Compact Top Header */}
+            <div className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-300 to-amber-600 text-slate-950 shadow">
+                  <Trophy className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <h2 className="truncate text-xs sm:text-base font-black text-amber-300">
+                    Deal #{dealNumber} Showdown ({activeMode.name})
+                  </h2>
+                  {dealSummaryHeadline && (
+                    <p className="truncate text-[10px] sm:text-xs text-slate-300">
+                      {dealSummaryHeadline}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                onClick={() => startDeal(players, dealNumber + 1, activeMode)}
+                className="shrink-0 inline-flex items-center gap-1 rounded-xl gk-btn-primary px-3.5 py-1.5 text-[11px] sm:text-xs font-black text-white shadow-lg"
+              >
+                Next Deal (#{dealNumber + 1})
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {/* Scrollable All-Players Card Showdown List */}
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1.5 pr-0.5">
+              {dealSummaryRows.map((row, idx) => (
+                <div
+                  key={row.id || idx}
+                  className={`rounded-xl border p-2 flex items-center justify-between gap-2.5 ${
+                    row.wonDeal
+                      ? "bg-emerald-950/60 border-emerald-400/55"
+                      : row.isUser
+                      ? "bg-amber-500/15 border-amber-400/45"
+                      : "bg-black/45 border-white/10"
+                  }`}
+                >
+                  <div className="flex-1 min-w-0 flex flex-col gap-1">
+                    <div className="flex items-center gap-2 min-w-0 text-[11px]">
+                      <span className="font-black text-white truncate">
+                        #{idx + 1} {row.name}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-[1px] text-[9px] font-black shrink-0 ${
+                          row.wonDeal
+                            ? "bg-emerald-500 text-slate-950"
+                            : "bg-rose-500/25 text-rose-200 border border-rose-400/30"
+                        }`}
+                      >
+                        {row.statusTag}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-nowrap items-end gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                      {(row.groups || []).map((grp, gIdx) => (
+                        <div
+                          key={gIdx}
+                          className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-black/40 px-1 py-0.5 border border-white/10"
+                        >
+                          <span
+                            className={`rounded px-1 text-[7px] font-black leading-tight ${
+                              grp.type === "PURE"
+                                ? "bg-emerald-500 text-slate-950"
+                                : grp.type === "SEQ"
+                                ? "bg-sky-400 text-slate-950"
+                                : grp.type === "SET"
+                                ? "bg-violet-400 text-slate-950"
+                                : grp.type === "JOKER"
+                                ? "bg-amber-400 text-slate-950"
+                                : "bg-rose-900/80 text-rose-200"
+                            }`}
+                          >
+                            {grp.type === "PURE"
+                              ? "PURE"
+                              : grp.type === "SEQ"
+                              ? "SEQ"
+                              : grp.type === "SET"
+                              ? "SET"
+                              : grp.type === "JOKER"
+                              ? "JOKER"
+                              : "PTS"}
+                          </span>
+                          <div className="flex items-center -space-x-2">
+                            {grp.cards.map((c) => (
+                              <PlayingCard
+                                key={c.id}
+                                card={c}
+                                isWild={isAnyJoker(c, wildCard?.rank)}
+                                size="xs"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Right Side Points Box */}
+                  <div
+                    className={`shrink-0 flex flex-col items-center justify-center rounded-xl border px-2.5 py-1.5 min-w-[78px] sm:min-w-[92px] text-center ${
+                      row.wonDeal
+                        ? "bg-emerald-500/20 border-emerald-400/60"
+                        : "bg-rose-500/15 border-rose-400/35"
+                    }`}
+                  >
+                    <span
+                      className={`text-xs sm:text-sm font-mono font-black leading-none ${
+                        row.wonDeal ? "text-emerald-300" : "text-rose-300"
+                      }`}
+                    >
+                      {row.pointsBig}
+                    </span>
+                    <span
+                      className={`mt-1 text-[8px] font-black uppercase tracking-wide ${
+                        row.wonDeal ? "text-amber-300" : "text-slate-300"
+                      }`}
+                    >
+                      {row.pointsSub}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Pinned Bottom Next Deal Button */}
+            <div className="shrink-0 flex items-center justify-center pt-1 border-t border-white/10">
+              <button
+                onClick={() => startDeal(players, dealNumber + 1, activeMode)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl gk-btn-primary px-8 py-2 text-xs sm:text-sm font-black text-white shadow-lg"
+              >
+                Start Next Deal (#{dealNumber + 1})
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GPU-Accelerated Floating Drag Card */}
       {draggingCard && (
         <div
           ref={ghostRef}
@@ -1241,263 +1387,195 @@ export default function RummyGame({ game }) {
         leftSeat={renderOppSeat(players[1], 1, "left")}
         rightSeat={renderOppSeat(players[3], 3, "right")}
         center={
-          phase === "DEAL_SUMMARY" ? (
-            <div className="w-full max-w-lg rounded-2xl bg-black/90 border border-amber-400/60 p-2.5 text-center animate-deal max-h-[210px] flex flex-col gap-1.5">
-              <h2 className="text-xs font-black text-amber-300 shrink-0">
-                Deal #{dealNumber} Showdown ({activeMode.name})
-              </h2>
-              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar space-y-1 text-left">
-                {dealSummaryRows.map((row) => (
+          <div className="flex flex-col items-center justify-center gap-1.5 w-full">
+            {/* SINGLE HORIZONTAL ROW: Piles Glide Smoothly Left When ">" Drawer Opens Right */}
+            <div className="flex items-center justify-center w-full px-1 transition-all duration-300">
+              <div className="flex items-end gap-1.5 sm:gap-3 shrink-0 transition-all duration-300">
+                {wildCard && (
+                  <div className="flex flex-col items-center gap-0.5">
+                    <span className="text-[8px] font-black text-amber-300 flex items-center gap-0.5">
+                      <Sparkles className="h-2.5 w-2.5" /> {wildCard.rank} JKR
+                    </span>
+                    <PlayingCard card={wildCard} isWild size="sm" />
+                  </div>
+                )}
+
+                <div className="flex flex-col items-center gap-0.5">
+                  <span className="text-[8px] font-bold text-slate-200">
+                    Deck ({stock.length})
+                  </span>
                   <div
-                    key={row.id}
-                    className={`rounded-lg p-1.5 border flex items-center justify-between gap-2 ${
-                      row.wonDeal
-                        ? "bg-emerald-950/60 border-emerald-400/50"
-                        : "bg-white/5 border-white/10"
+                    className={
+                      turnIdx === 0 && phase === "DRAW"
+                        ? "ring-2 ring-amber-400 rounded-md animate-pulse"
+                        : ""
+                    }
+                  >
+                    <PlayingCard
+                      faceDown
+                      size="sm"
+                      onClick={() => handleUserDraw("stock")}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  data-drop-finish="true"
+                  className={`flex flex-col items-center gap-0.5 rounded-lg p-0.5 transition ${
+                    hoverZoneKey === "finish"
+                      ? "ring-2 ring-emerald-400 bg-emerald-400/25 scale-105"
+                      : ""
+                  }`}
+                >
+                  <span className="text-[8px] font-black text-rose-300">
+                    Finish
+                  </span>
+                  {finishCard ? (
+                    <PlayingCard
+                      card={finishCard}
+                      isWild={isAnyJoker(finishCard, wildCard?.rank)}
+                      size="sm"
+                      className="ring-2 ring-rose-500"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleStartFinish()}
+                      disabled={
+                        turnIdx !== 0 ||
+                        phase !== "DISCARD" ||
+                        selectedIds.length !== 1
+                      }
+                      className="gk-card-sm rounded-md border border-dashed border-amber-400/60 bg-black/35 flex flex-col items-center justify-center text-[8px] font-black text-amber-300 disabled:opacity-45"
+                    >
+                      FINISH
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-end gap-1">
+                  <div
+                    data-drop-discard="true"
+                    className={`flex flex-col items-center gap-0.5 rounded-lg p-0.5 transition ${
+                      hoverZoneKey === "discard"
+                        ? "ring-2 ring-amber-400 bg-amber-400/25 scale-105"
+                        : ""
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[10px]">
-                        <span className="font-black text-white truncate">
-                          {row.name}
-                        </span>
-                        <span className="text-[9px] text-amber-300">
-                          ({row.statusTag})
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                        {(row.groups || []).map((g, gi) => (
-                          <div
-                            key={gi}
-                            className="flex items-center -space-x-2.5 shrink-0"
-                          >
-                            {g.cards.map((c) => (
-                              <PlayingCard
-                                key={c.id}
-                                card={c}
-                                isWild={isAnyJoker(c, wildCard?.rank)}
-                                size="xs"
-                              />
-                            ))}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    <span
-                      className={`shrink-0 font-mono text-xs font-black ${
-                        row.wonDeal ? "text-emerald-300" : "text-rose-300"
-                      }`}
-                    >
-                      {row.pointsBig}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <button
-                onClick={() => startDeal(players, dealNumber + 1, activeMode)}
-                className="shrink-0 mx-auto inline-flex items-center gap-1.5 rounded-xl gk-btn-primary px-4 py-1 text-xs font-black text-white"
-              >
-                Next Deal (#{dealNumber + 1}){" "}
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center gap-1.5 w-full">
-              {/* SINGLE HORIZONTAL ROW: Piles Glide Smoothly Left When ">" Drawer Opens Right (Zero Overlap!) */}
-              <div className="flex items-center justify-center w-full px-1 transition-all duration-300">
-                <div className="flex items-end gap-1.5 sm:gap-3 shrink-0 transition-all duration-300">
-                  {/* 1. Wild Joker */}
-                  {wildCard && (
-                    <div className="flex flex-col items-center gap-0.5">
-                      <span className="text-[8px] font-black text-amber-300 flex items-center gap-0.5">
-                        <Sparkles className="h-2.5 w-2.5" /> {wildCard.rank} JKR
-                      </span>
-                      <PlayingCard card={wildCard} isWild size="sm" />
-                    </div>
-                  )}
-
-                  {/* 2. Closed Deck Bundle */}
-                  <div className="flex flex-col items-center gap-0.5">
                     <span className="text-[8px] font-bold text-slate-200">
-                      Deck ({stock.length})
+                      Open ({discardPile.length})
                     </span>
                     <div
                       className={
                         turnIdx === 0 && phase === "DRAW"
-                          ? "ring-2 ring-amber-400 rounded-md animate-pulse"
+                          ? "ring-2 ring-emerald-400 rounded-md"
                           : ""
                       }
                     >
-                      <PlayingCard
-                        faceDown
-                        size="sm"
-                        onClick={() => handleUserDraw("stock")}
-                      />
+                      {topDiscard ? (
+                        <PlayingCard
+                          card={topDiscard}
+                          isWild={isAnyJoker(topDiscard, wildCard?.rank)}
+                          playable={turnIdx === 0 && phase === "DRAW"}
+                          size="sm"
+                          animate="animate-play"
+                          onClick={() => handleUserDraw("discard")}
+                        />
+                      ) : (
+                        <div className="gk-card-sm rounded-md border border-dashed border-white/25" />
+                      )}
                     </div>
                   </div>
 
-                  {/* 3. Declare / Finish Slot */}
-                  <div
-                    data-drop-finish="true"
-                    className={`flex flex-col items-center gap-0.5 rounded-lg p-0.5 transition ${
-                      hoverZoneKey === "finish"
-                        ? "ring-2 ring-emerald-400 bg-emerald-400/25 scale-105"
-                        : ""
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.chipClick();
+                      setShowDiscardDrawer((v) => !v);
+                    }}
+                    title="Open Discarded Cards"
+                    className={`h-11 sm:h-14 w-6 rounded-lg border flex flex-col items-center justify-center transition shadow-md ${
+                      showDiscardDrawer
+                        ? "bg-amber-400 text-slate-950 border-amber-200"
+                        : "bg-black/70 hover:bg-black/90 text-amber-300 border-amber-400/55"
                     }`}
                   >
-                    <span className="text-[8px] font-black text-rose-300">
-                      Finish
-                    </span>
-                    {finishCard ? (
-                      <PlayingCard
-                        card={finishCard}
-                        isWild={isAnyJoker(finishCard, wildCard?.rank)}
-                        size="sm"
-                        className="ring-2 ring-rose-500"
-                      />
+                    {showDiscardDrawer ? (
+                      <ChevronLeft className="h-4 w-4" />
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleStartFinish()}
-                        disabled={
-                          turnIdx !== 0 ||
-                          phase !== "DISCARD" ||
-                          selectedIds.length !== 1
-                        }
-                        className="gk-card-sm rounded-md border border-dashed border-amber-400/60 bg-black/35 flex flex-col items-center justify-center text-[8px] font-black text-amber-300 disabled:opacity-45"
-                      >
-                        FINISH
-                      </button>
+                      <ChevronRight className="h-4 w-4" />
                     )}
-                  </div>
-
-                  {/* 4. Open / Discarded Pile + ">" Slide-Out Toggle Button */}
-                  <div className="flex items-end gap-1">
-                    <div
-                      data-drop-discard="true"
-                      className={`flex flex-col items-center gap-0.5 rounded-lg p-0.5 transition ${
-                        hoverZoneKey === "discard"
-                          ? "ring-2 ring-amber-400 bg-amber-400/25 scale-105"
-                          : ""
-                      }`}
-                    >
-                      <span className="text-[8px] font-bold text-slate-200">
-                        Open ({discardPile.length})
-                      </span>
-                      <div
-                        className={
-                          turnIdx === 0 && phase === "DRAW"
-                            ? "ring-2 ring-emerald-400 rounded-md"
-                            : ""
-                        }
-                      >
-                        {topDiscard ? (
-                          <PlayingCard
-                            card={topDiscard}
-                            isWild={isAnyJoker(topDiscard, wildCard?.rank)}
-                            playable={turnIdx === 0 && phase === "DRAW"}
-                            size="sm"
-                            animate="animate-play"
-                            onClick={() => handleUserDraw("discard")}
-                          />
-                        ) : (
-                          <div className="gk-card-sm rounded-md border border-dashed border-white/25" />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* ">" Button: Opens Smoothly to the RIGHT! */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFX.chipClick();
-                        setShowDiscardDrawer((v) => !v);
-                      }}
-                      title="Open Discarded Cards"
-                      className={`h-11 sm:h-14 w-6 rounded-lg border flex flex-col items-center justify-center transition shadow-md ${
-                        showDiscardDrawer
-                          ? "bg-amber-400 text-slate-950 border-amber-200"
-                          : "bg-black/70 hover:bg-black/90 text-amber-300 border-amber-400/55"
-                      }`}
-                    >
-                      {showDiscardDrawer ? (
-                        <ChevronLeft className="h-4 w-4" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4" />
-                      )}
-                      <span className="text-[7px] font-black leading-none">
-                        {discardPile.length}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* INLINE RIGHT-SLIDING DISCARDED CARDS DRAWER (Opens Smoothly to the Right — Never Overlaps!) */}
-                <div
-                  className={`overflow-hidden transition-all duration-300 ease-out self-end ${
-                    showDiscardDrawer
-                      ? "max-w-[190px] sm:max-w-[290px] md:max-w-[360px] opacity-100 ml-1.5"
-                      : "max-w-0 opacity-0 ml-0 pointer-events-none"
-                  }`}
-                >
-                  <div className="rounded-xl bg-black/88 border border-amber-400/55 px-2 py-1 shadow-xl">
-                    <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar">
-                      {groupedDiscards.map((grp) => (
-                        <div
-                          key={grp.key}
-                          className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-white/[0.06] border border-white/10 px-1 py-0.5"
-                        >
-                          <span
-                            className={`text-[8px] font-black leading-none ${
-                              grp.isRed ? "text-rose-400" : "text-slate-200"
-                            }`}
-                          >
-                            {grp.label} ({grp.cards.length})
-                          </span>
-                          <div className="flex items-center -space-x-2">
-                            {grp.cards.map((c, idx) => (
-                              <PlayingCard
-                                key={`${c.id}-${idx}`}
-                                card={c}
-                                isWild={isAnyJoker(c, wildCard?.rank)}
-                                size="xs"
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
+                    <span className="text-[7px] font-black leading-none">
+                      {discardPile.length}
+                    </span>
+                  </button>
                 </div>
               </div>
 
-              {isReviewMode && (
-                <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/88 border border-amber-400 px-3 py-1 text-[10px] sm:text-xs animate-deal">
-                  <span className="font-bold text-amber-200">
-                    {phase === "USER_FINISH_REVIEW"
-                      ? evalResult.canDeclare
-                        ? "Valid 0 pts! Submit to Win!"
-                        : `Deadwood: ${evalResult.deadwood} pts`
-                      : `${declaringPlayer?.shortName} Declared! Submit (${evalResult.deadwood} pts)`}
-                  </span>
-                  {phase === "USER_FINISH_REVIEW" && (
-                    <button
-                      onClick={handleCancelFinish}
-                      className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 px-2 py-0.5 text-[10px] font-bold text-rose-300"
-                    >
-                      <XCircle className="h-3 w-3" /> Cancel
-                    </button>
-                  )}
-                  <button
-                    onClick={handleSubmitDeclaration}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-0.5 text-[10px] sm:text-xs font-black text-slate-950"
-                  >
-                    <Send className="h-3 w-3" /> Submit
-                  </button>
+              <div
+                className={`overflow-hidden transition-all duration-300 ease-out self-end ${
+                  showDiscardDrawer
+                    ? "max-w-[190px] sm:max-w-[290px] md:max-w-[360px] opacity-100 ml-1.5"
+                    : "max-w-0 opacity-0 ml-0 pointer-events-none"
+                }`}
+              >
+                <div className="rounded-xl bg-black/88 border border-amber-400/55 px-2 py-1 shadow-xl">
+                  <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar">
+                    {groupedDiscards.map((grp) => (
+                      <div
+                        key={grp.key}
+                        className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-white/[0.06] border border-white/10 px-1 py-0.5"
+                      >
+                        <span
+                          className={`text-[8px] font-black leading-none ${
+                            grp.isRed ? "text-rose-400" : "text-slate-200"
+                          }`}
+                        >
+                          {grp.label} ({grp.cards.length})
+                        </span>
+                        <div className="flex items-center -space-x-2">
+                          {grp.cards.map((c, idx) => (
+                            <PlayingCard
+                              key={`${c.id}-${idx}`}
+                              card={c}
+                              isWild={isAnyJoker(c, wildCard?.rank)}
+                              size="xs"
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
-          )
+
+            {isReviewMode && (
+              <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/88 border border-amber-400 px-3 py-1 text-[10px] sm:text-xs animate-deal">
+                <span className="font-bold text-amber-200">
+                  {phase === "USER_FINISH_REVIEW"
+                    ? evalResult.canDeclare
+                      ? "Valid 0 pts! Submit to Win!"
+                      : `Deadwood: ${evalResult.deadwood} pts`
+                    : `${declaringPlayer?.shortName} Declared! Submit (${evalResult.deadwood} pts)`}
+                </span>
+                {phase === "USER_FINISH_REVIEW" && (
+                  <button
+                    onClick={handleCancelFinish}
+                    className="inline-flex items-center gap-0.5 rounded-lg bg-white/10 px-2 py-0.5 text-[10px] font-bold text-rose-300"
+                  >
+                    <XCircle className="h-3 w-3" /> Cancel
+                  </button>
+                )}
+                <button
+                  onClick={handleSubmitDeclaration}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-3 py-0.5 text-[10px] sm:text-xs font-black text-slate-950"
+                >
+                  <Send className="h-3 w-3" /> Submit
+                </button>
+              </div>
+            )}
+          </div>
         }
         bottomDock={
           <div className="rounded-2xl bg-black/65 border border-white/10 px-2 py-1.5 flex flex-col gap-1">
@@ -1549,7 +1627,6 @@ export default function RummyGame({ game }) {
               </div>
             </div>
 
-            {/* Single-Line Draggable & Scrollable Card Groups: PURE -> SEQ -> SET -> JOKER -> PTS */}
             <div
               className="flex flex-nowrap items-end overflow-x-auto no-scrollbar gap-2 px-1 pt-2 pb-0.5"
               style={{ touchAction: draggingCard ? "none" : "pan-x" }}
