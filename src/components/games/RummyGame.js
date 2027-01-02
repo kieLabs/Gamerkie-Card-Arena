@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Flag,
   FolderPlus,
@@ -12,6 +14,7 @@ import {
   Send,
   Shuffle,
   Sparkles,
+  X,
   XCircle,
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
@@ -61,6 +64,7 @@ const RUMMY_MODES = [
 ];
 
 const TURN_SECONDS = 30;
+const GROUP_ORDER = { PURE: 0, SEQ: 1, SET: 2, INVALID: 3 };
 
 function isAnyJoker(card, wildRank) {
   return (
@@ -68,6 +72,16 @@ function isAnyJoker(card, wildRank) {
     card?.suit === "joker" ||
     (wildRank && card?.rank === wildRank)
   );
+}
+
+// Strict Left-to-Right Auto-Ordering: PURE -> SEQ -> SET -> INVALID (PTS)
+function sortGroupsByValidity(groups, wildRank) {
+  const cleaned = groups.filter((g) => g && g.length > 0);
+  if (!wildRank || cleaned.length === 0) return cleaned;
+  const ev = evaluateRummyGroups(cleaned, wildRank);
+  return [...ev.analyzed]
+    .sort((a, b) => (GROUP_ORDER[a.type] ?? 3) - (GROUP_ORDER[b.type] ?? 3))
+    .map((g) => g.cards);
 }
 
 function smartAutoGroup(cards, wildRank) {
@@ -82,19 +96,15 @@ function smartAutoGroup(cards, wildRank) {
 
   const groups = Object.values(bySuit).filter((g) => g.length > 0);
   if (jokers.length > 0) groups.push(jokers);
-  return groups.length > 0 ? groups : [sorted];
+  return sortGroupsByValidity(groups.length > 0 ? groups : [sorted], wildRank);
 }
 
-// ==========================================
-// SMART AI MELD ORGANIZER (Builds Pure Seq + Impure Seq + Sets!)
-// ==========================================
 function smartOrganizeRummyHand(cards, wildRank) {
   const jokers = cards.filter((c) => isAnyJoker(c, wildRank));
   let pool = cards.filter((c) => !isAnyJoker(c, wildRank));
   const groups = [];
 
-  // Helper: Extract Pure Sequences (3-5 consecutive cards of same suit)
-  const extractPureRuns = (allowMultiple = true) => {
+  const extractPureRuns = () => {
     let found = true;
     while (found) {
       found = false;
@@ -113,7 +123,6 @@ function smartOrganizeRummyHand(cards, wildRank) {
             }
           });
 
-        // Normal ascending runs
         let run = [];
         for (let i = 0; i < unique.length; i++) {
           if (run.length === 0 || unique[i].value === run[run.length - 1].value + 1) {
@@ -124,14 +133,11 @@ function smartOrganizeRummyHand(cards, wildRank) {
           }
         }
 
-        // Check A-2-3 low-Ace run if no normal run found
         if (run.length < 3) {
           const ace = unique.find((c) => c.value === 14);
           const two = unique.find((c) => c.value === 2);
           const three = unique.find((c) => c.value === 3);
-          if (ace && two && three) {
-            run = [ace, two, three];
-          }
+          if (ace && two && three) run = [ace, two, three];
         }
 
         if (run.length >= 3) {
@@ -139,17 +145,15 @@ function smartOrganizeRummyHand(cards, wildRank) {
           const takeIds = new Set(take.map((c) => c.id));
           groups.push(take);
           pool = pool.filter((c) => !takeIds.has(c.id));
-          found = allowMultiple;
+          found = true;
           break;
         }
       }
     }
   };
 
-  // Step 1: Extract all Pure Sequences first
-  extractPureRuns(true);
+  extractPureRuns();
 
-  // Step 2: Build Impure Sequences using 1-gap / adjacent pairs + Jokers
   const availableJokers = [...jokers];
   let builtImpure = true;
   while (builtImpure && availableJokers.length > 0) {
@@ -175,7 +179,6 @@ function smartOrganizeRummyHand(cards, wildRank) {
     }
   }
 
-  // Step 3: Extract Pure Sets (3-4 same rank, different suits)
   const byRank = {};
   pool.forEach((c) => {
     byRank[c.rank] = byRank[c.rank] || [];
@@ -198,7 +201,6 @@ function smartOrganizeRummyHand(cards, wildRank) {
     }
   });
 
-  // Step 4: Build Impure Sets (2 same rank different suits + 1 Joker)
   if (availableJokers.length > 0) {
     const remByRank = {};
     pool.forEach((c) => {
@@ -225,7 +227,6 @@ function smartOrganizeRummyHand(cards, wildRank) {
     });
   }
 
-  // Step 5: Attach leftover jokers to existing valid groups (or make joker group)
   while (availableJokers.length > 0) {
     const jkr = availableJokers.pop();
     if (groups.length > 0 && groups[0].length < 5) {
@@ -243,8 +244,9 @@ function smartOrganizeRummyHand(cards, wildRank) {
     groups.push(sortHandBySuit(pool));
   }
 
-  const evalRes = evaluateRummyGroups(groups, wildRank);
-  return { groups, ...evalRes };
+  const ordered = sortGroupsByValidity(groups, wildRank);
+  const evalRes = evaluateRummyGroups(ordered, wildRank);
+  return { groups: ordered, ...evalRes };
 }
 
 export default function RummyGame({ game }) {
@@ -257,12 +259,18 @@ export default function RummyGame({ game }) {
 
   const [stock, setStock] = useState([]);
   const [discardPile, setDiscardPile] = useState([]);
+  const [showDiscardDrawer, setShowDiscardDrawer] = useState(false);
   const [wildCard, setWildCard] = useState(null);
   const [finishCard, setFinishCard] = useState(null);
 
   const [userGroups, setUserGroups] = useState([]);
   const [oppHands, setOppHands] = useState({});
   const [selectedIds, setSelectedIds] = useState([]);
+
+  // Drag-and-Drop State (works smoothly on mobile touch + desktop mouse!)
+  const [dragState, setDragState] = useState(null); // { card, x, y, hoverZone }
+  const dragPressRef = useRef(null);
+  const suppressNextClickRef = useRef(false);
 
   const [turnIdx, setTurnIdx] = useState(0);
   const [phase, setPhase] = useState("DRAW");
@@ -294,11 +302,13 @@ export default function RummyGame({ game }) {
 
     setStock(doubleDeck);
     setDiscardPile([firstOpen]);
+    setShowDiscardDrawer(false);
     setWildCard(wild);
     setFinishCard(null);
     setUserGroups(smartAutoGroup(uHand, wild.rank));
     setOppHands(nextOppHands);
     setSelectedIds([]);
+    setDragState(null);
     setDealNumber(dNum);
     setTurnIdx(0);
     setPhase("DRAW");
@@ -307,7 +317,7 @@ export default function RummyGame({ game }) {
     setTurnCount(0);
     setTurnTimer(TURN_SECONDS);
     setStatusText(
-      `Deal #${dNum} (${modeObj.name}): Draw from Closed Deck or Open Pile`
+      `Deal #${dNum} (${modeObj.name}): Draw from Deck or Open Pile`
     );
     soundFX.cardDeal();
   }, []);
@@ -342,14 +352,12 @@ export default function RummyGame({ game }) {
     [deductCoins, playerName, startDeal]
   );
 
-  // Instant Working Play Again (Same Mode, Fresh Table!)
   const handlePlayAgain = useCallback(() => {
     setResult(null);
     const freshOpps = pickLiveOpponents(activeMode.opponents || 3);
     handleStartMatch({ mode: activeMode, opponents: freshOpps });
   }, [activeMode, handleStartMatch]);
 
-  // Search Table (Opens Mode / Friend Room Selector cleanly!)
   const handleSearchTable = useCallback(() => {
     setResult(null);
     setSetupOpen(true);
@@ -369,6 +377,26 @@ export default function RummyGame({ game }) {
     }
     return evaluateRummyGroups(userGroups, wildCard.rank);
   }, [userGroups, wildCard]);
+
+  // Discarded Cards Grouped by Suit for the ">" History Drawer
+  const groupedDiscards = useMemo(() => {
+    const buckets = [
+      { key: "spades", label: "♠", isRed: false, cards: [] },
+      { key: "hearts", label: "♥", isRed: true, cards: [] },
+      { key: "clubs", label: "♣", isRed: false, cards: [] },
+      { key: "diamonds", label: "♦", isRed: true, cards: [] },
+      { key: "joker", label: "🃏", isRed: true, cards: [] },
+    ];
+    discardPile.forEach((c) => {
+      if (c.isPrintedJoker || c.suit === "joker") {
+        buckets[4].cards.push(c);
+      } else {
+        const b = buckets.find((x) => x.key === c.suit);
+        if (b) b.cards.push(c);
+      }
+    });
+    return buckets.filter((b) => b.cards.length > 0);
+  }, [discardPile]);
 
   const getNextActivePlayerIdx = useCallback(
     (fromIdx, list = players) => {
@@ -394,7 +422,7 @@ export default function RummyGame({ game }) {
   };
 
   // ==========================================
-  // SETTLE DEAL + BUILD FULL VISUAL SHOWDOWN FOR ALL 4 PLAYERS
+  // SETTLE DEAL + FULL VISUAL SHOWDOWN
   // ==========================================
   const concludeDeal = useCallback(
     (winnerId, userDealPts, headlineReason) => {
@@ -410,14 +438,17 @@ export default function RummyGame({ game }) {
         let dPts = 0;
         if (p.isUser) {
           dPts = p.id === winnerId ? 0 : userDealPts;
-          analyzedMap[p.id] = evalResult.analyzed;
+          analyzedMap[p.id] = [...evalResult.analyzed].sort(
+            (a, b) => (GROUP_ORDER[a.type] ?? 3) - (GROUP_ORDER[b.type] ?? 3)
+          );
         } else {
           const organized = smartOrganizeRummyHand(
             oppHands[p.id] || [],
             wildCard?.rank
           );
           analyzedMap[p.id] = organized.analyzed;
-          dPts = p.id === winnerId ? 0 : Math.max(2, Math.min(80, organized.deadwood));
+          dPts =
+            p.id === winnerId ? 0 : Math.max(2, Math.min(80, organized.deadwood));
         }
 
         dealScores[p.id] = dPts;
@@ -432,7 +463,6 @@ export default function RummyGame({ game }) {
 
       setPlayers(updatedPlayers);
 
-      // Build Visual Showdown Cards List sorted Winner -> Lowest Loss -> Highest Loss
       const showdownHands = [...updatedPlayers]
         .sort((a, b) => {
           if (a.id === winnerId) return -1;
@@ -536,9 +566,13 @@ export default function RummyGame({ game }) {
   );
 
   // ==========================================
-  // CARD ARRANGE & GROUPING CONTROLS
+  // CARD ARRANGE & GROUPING (ALWAYS ORDERED: PURE -> SEQ -> SET -> PTS)
   // ==========================================
   const toggleSelect = (cardId) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
     soundFX.cardSnap();
     setSelectedIds((prev) =>
       prev.includes(cardId) ? prev.filter((id) => id !== cardId) : [...prev, cardId]
@@ -577,7 +611,7 @@ export default function RummyGame({ game }) {
     }
 
     soundFX.cardSnap();
-    setUserGroups(nextGroups.filter((g) => g.length > 0));
+    setUserGroups(sortGroupsByValidity(nextGroups, wildCard?.rank));
   };
 
   const handleCreateGroup = () => {
@@ -596,7 +630,7 @@ export default function RummyGame({ game }) {
       .filter((g) => g.length > 0);
 
     picked.sort((a, b) => a.value - b.value);
-    setUserGroups([...remaining, picked]);
+    setUserGroups(sortGroupsByValidity([...remaining, picked], wildCard?.rank));
     setSelectedIds([]);
   };
 
@@ -615,7 +649,7 @@ export default function RummyGame({ game }) {
     stripped[targetGroupIdx] = [...stripped[targetGroupIdx], ...picked].sort(
       (a, b) => a.value - b.value
     );
-    setUserGroups(stripped.filter((g) => g.length > 0));
+    setUserGroups(sortGroupsByValidity(stripped, wildCard?.rank));
     setSelectedIds([]);
   };
 
@@ -625,8 +659,41 @@ export default function RummyGame({ game }) {
     setSelectedIds([]);
   };
 
+  // Move single dragged card into a target group / position
+  const moveDraggedCardToGroup = useCallback(
+    (cardId, destGroupIdx, destCardIdx = null) => {
+      let draggedCard = null;
+      const next = userGroups.map((grp) =>
+        grp.filter((c) => {
+          if (c.id === cardId) {
+            draggedCard = c;
+            return false;
+          }
+          return true;
+        })
+      );
+      if (!draggedCard) return;
+
+      if (destGroupIdx === "NEW") {
+        next.push([draggedCard]);
+      } else {
+        const safeG = Math.max(0, Math.min(next.length - 1, destGroupIdx));
+        if (destCardIdx !== null && destCardIdx >= 0) {
+          next[safeG].splice(destCardIdx, 0, draggedCard);
+        } else {
+          next[safeG].push(draggedCard);
+        }
+      }
+
+      soundFX.cardSnap();
+      setUserGroups(sortGroupsByValidity(next, wildCard?.rank));
+      setSelectedIds([]);
+    },
+    [userGroups, wildCard?.rank]
+  );
+
   // ==========================================
-  // DRAW / DISCARD / FINISH / SUBMIT
+  // DRAW (ALWAYS PLACES NEW CARD IN RIGHTMOST INVALID/PTS GROUP!)
   // ==========================================
   const handleUserDraw = useCallback(
     (source) => {
@@ -649,16 +716,25 @@ export default function RummyGame({ game }) {
 
       soundFX.cardSnap();
       setUserGroups((prev) => {
-        const copy = prev.map((g) => [...g]);
-        if (copy.length === 0) return [[drawn]];
-        copy[copy.length - 1].push(drawn);
-        return copy;
+        const ordered = sortGroupsByValidity(prev, wildCard?.rank);
+        const ev = evaluateRummyGroups(ordered, wildCard?.rank);
+        const lastIdx = ev.analyzed.length - 1;
+        // Put newly drawn card into the rightmost INVALID (PTS) group, or create a new PTS group on the far right!
+        if (lastIdx >= 0 && ev.analyzed[lastIdx].type === "INVALID") {
+          const copy = ordered.map((g) => [...g]);
+          copy[lastIdx].push(drawn);
+          return sortGroupsByValidity(copy, wildCard?.rank);
+        }
+        return sortGroupsByValidity([...ordered, [drawn]], wildCard?.rank);
       });
+
       setPhase("DISCARD");
       setTurnTimer(TURN_SECONDS);
-      setStatusText("Arrange cards, select 1 card & tap Discard or Finish");
+      setStatusText(
+        "Drag any card to arrange, drop on Open to Discard, or drop on Finish to Declare!"
+      );
     },
-    [turnIdx, phase, result, stock, discardPile]
+    [turnIdx, phase, result, stock, discardPile, wildCard?.rank]
   );
 
   const handleUserDiscard = useCallback(
@@ -683,7 +759,7 @@ export default function RummyGame({ game }) {
 
       if (!discarded) return;
       soundFX.cardSnap();
-      setUserGroups(updated);
+      setUserGroups(sortGroupsByValidity(updated, wildCard?.rank));
       setDiscardPile((prev) => [...prev, discarded]);
       setSelectedIds([]);
       setTurnCount((c) => c + 1);
@@ -691,54 +767,57 @@ export default function RummyGame({ game }) {
       setPhase("DRAW");
       setTurnTimer(TURN_SECONDS);
     },
-    [turnIdx, phase, result, selectedIds, userGroups, getNextActivePlayerIdx]
+    [
+      turnIdx,
+      phase,
+      result,
+      selectedIds,
+      userGroups,
+      wildCard?.rank,
+      getNextActivePlayerIdx,
+    ]
   );
 
-  const handleStartFinish = () => {
-    if (
-      turnIdx !== 0 ||
-      phase !== "DISCARD" ||
-      selectedIds.length !== 1 ||
-      result
-    ) {
-      return;
-    }
-    const targetId = selectedIds[0];
-    let picked = null;
-    const updated = userGroups
-      .map((grp) =>
-        grp.filter((c) => {
-          if (c.id === targetId) {
-            picked = c;
-            return false;
-          }
-          return true;
-        })
-      )
-      .filter((g) => g.length > 0);
+  const handleStartFinish = useCallback(
+    (explicitId = null) => {
+      const targetId =
+        explicitId || (selectedIds.length === 1 ? selectedIds[0] : null);
+      if (turnIdx !== 0 || phase !== "DISCARD" || !targetId || result) return;
 
-    if (!picked) return;
-    soundFX.chipClick();
-    setFinishCard(picked);
-    setUserGroups(updated);
-    setSelectedIds([]);
-    setPhase("USER_FINISH_REVIEW");
-    setTurnTimer(TURN_SECONDS);
-    setStatusText("Verify your 13 arranged cards & tap SUBMIT!");
-  };
+      let picked = null;
+      const updated = userGroups
+        .map((grp) =>
+          grp.filter((c) => {
+            if (c.id === targetId) {
+              picked = c;
+              return false;
+            }
+            return true;
+          })
+        )
+        .filter((g) => g.length > 0);
+
+      if (!picked) return;
+      soundFX.chipClick();
+      setFinishCard(picked);
+      setUserGroups(sortGroupsByValidity(updated, wildCard?.rank));
+      setSelectedIds([]);
+      setPhase("USER_FINISH_REVIEW");
+      setTurnTimer(TURN_SECONDS);
+      setStatusText("Verify your 13 arranged cards & tap SUBMIT!");
+    },
+    [turnIdx, phase, selectedIds, result, userGroups, wildCard?.rank]
+  );
 
   const handleCancelFinish = () => {
     if (phase !== "USER_FINISH_REVIEW" || !finishCard) return;
     soundFX.cardSnap();
-    setUserGroups((prev) => {
-      const copy = prev.map((g) => [...g]);
-      if (copy.length === 0) return [[finishCard]];
-      copy[copy.length - 1].push(finishCard);
-      return copy;
-    });
+    setUserGroups((prev) =>
+      sortGroupsByValidity([...prev, [finishCard]], wildCard?.rank)
+    );
     setFinishCard(null);
     setPhase("DISCARD");
-    setStatusText("Finish cancelled. Select 1 card to Discard or Finish.");
+    setStatusText("Finish cancelled. Select or drag 1 card to Discard or Finish.");
   };
 
   const handleSubmitDeclaration = useCallback(() => {
@@ -773,6 +852,103 @@ export default function RummyGame({ game }) {
       turnCount === 0 ? "First Drop (20 pts)" : "Middle Drop (40 pts)"
     );
   };
+
+  // ==========================================
+  // POINTER DRAG-AND-DROP ENGINE (Move Between Groups / Drop on Finish / Drop on Open)
+  // ==========================================
+  const handleCardPointerDown = (e, card) => {
+    if (phase === "DEAL_SUMMARY" || result) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    dragPressRef.current = {
+      card,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: Date.now(),
+      active: false,
+    };
+  };
+
+  useEffect(() => {
+    const detectZone = (x, y) => {
+      const els = document.elementsFromPoint(x, y);
+      for (const el of els) {
+        if (el.dataset?.dropFinish) return { type: "finish" };
+        if (el.dataset?.dropDiscard) return { type: "discard" };
+        if (el.dataset?.dropCard) {
+          const [g, c] = el.dataset.dropCard.split(":").map(Number);
+          return { type: "card", gIdx: g, cIdx: c };
+        }
+        if (el.dataset?.dropGroup !== undefined) {
+          return { type: "group", gIdx: Number(el.dataset.dropGroup) };
+        }
+        if (el.dataset?.dropNewGroup) {
+          return { type: "newGroup" };
+        }
+      }
+      return null;
+    };
+
+    const onMove = (e) => {
+      const press = dragPressRef.current;
+      if (!press) return;
+      const dx = e.clientX - press.startX;
+      const dy = e.clientY - press.startY;
+      const dist = Math.hypot(dx, dy);
+
+      if (!press.active) {
+        const heldMs = Date.now() - press.startTime;
+        // Start drag when lifted upward OR held briefly and moved
+        if (Math.abs(dy) > 12 || (heldMs > 140 && dist > 10)) {
+          press.active = true;
+          suppressNextClickRef.current = true;
+          soundFX.cardSnap();
+        } else {
+          return;
+        }
+      }
+
+      const hoverZone = detectZone(e.clientX, e.clientY);
+      setDragState({
+        card: press.card,
+        x: e.clientX,
+        y: e.clientY,
+        hoverZone,
+      });
+    };
+
+    const onUp = (e) => {
+      const press = dragPressRef.current;
+      if (!press) return;
+      dragPressRef.current = null;
+
+      if (!press.active) return;
+
+      const zone = detectZone(e.clientX, e.clientY);
+      setDragState(null);
+
+      if (!zone) return;
+      if (zone.type === "finish") {
+        handleStartFinish(press.card.id);
+      } else if (zone.type === "discard") {
+        handleUserDiscard(press.card.id);
+      } else if (zone.type === "card") {
+        moveDraggedCardToGroup(press.card.id, zone.gIdx, zone.cIdx);
+      } else if (zone.type === "group") {
+        moveDraggedCardToGroup(press.card.id, zone.gIdx, null);
+      } else if (zone.type === "newGroup") {
+        moveDraggedCardToGroup(press.card.id, "NEW", null);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [handleStartFinish, handleUserDiscard, moveDraggedCardToGroup]);
 
   // Clean Decoupled React Turn Timer
   const isUserClockActive =
@@ -810,9 +986,7 @@ export default function RummyGame({ game }) {
     handleUserDiscard,
   ]);
 
-  // ==========================================
-  // SMART OPPONENT AI (Actively Optimizes Melds & Declares When Arranged!)
-  // ==========================================
+  // Smart Opponent AI
   useEffect(() => {
     if (
       setupOpen ||
@@ -843,7 +1017,6 @@ export default function RummyGame({ game }) {
       const currentEval = smartOrganizeRummyHand(hand, wildCard?.rank);
       const topD = updatedDiscard[updatedDiscard.length - 1];
 
-      // Check whether picking top Open card lowers opponent deadwood
       let tookOpen = false;
       if (topD) {
         const test14 = [...hand, topD];
@@ -856,7 +1029,10 @@ export default function RummyGame({ game }) {
           );
           if (ev.deadwood < bestWithOpen) bestWithOpen = ev.deadwood;
         }
-        if (bestWithOpen < currentEval.deadwood || isAnyJoker(topD, wildCard?.rank)) {
+        if (
+          bestWithOpen < currentEval.deadwood ||
+          isAnyJoker(topD, wildCard?.rank)
+        ) {
           hand.push(updatedDiscard.pop());
           tookOpen = true;
         }
@@ -866,7 +1042,6 @@ export default function RummyGame({ game }) {
         hand.push(updatedStock.pop());
       }
 
-      // Evaluate all 14 possible discards & pick the one yielding the BEST arranged 13-card hand!
       let bestDiscardIdx = 0;
       let bestDeadwood = 999;
       let bestEvalAfter = null;
@@ -895,9 +1070,9 @@ export default function RummyGame({ game }) {
       setDiscardPile(updatedDiscard);
       setOppHands((prev) => ({ ...prev, [currOpp.id]: hand }));
 
-      const finalEval = bestEvalAfter || smartOrganizeRummyHand(hand, wildCard?.rank);
+      const finalEval =
+        bestEvalAfter || smartOrganizeRummyHand(hand, wildCard?.rank);
 
-      // Genuine Declaration when Opponent completes Pure Seq + 2nd Seq + 0 Deadwood!
       if (finalEval.canDeclare) {
         soundFX.turnAlert();
         setDeclaringPlayer(currOpp);
@@ -915,7 +1090,7 @@ export default function RummyGame({ game }) {
       if (nextIdx === 0) {
         setPhase("DRAW");
         setTurnTimer(TURN_SECONDS);
-        setStatusText("Your Turn: Draw from Closed Deck or Open Pile");
+        setStatusText("Your Turn: Draw from Deck or Open Pile");
         soundFX.turnAlert();
       }
     }, 800);
@@ -977,6 +1152,27 @@ export default function RummyGame({ game }) {
         />
       )}
 
+      {/* Floating Drag Ghost Card */}
+      {dragState && (
+        <div
+          style={{
+            position: "fixed",
+            left: dragState.x,
+            top: dragState.y,
+            transform: "translate(-50%, -60%) scale(1.08) rotate(-3deg)",
+            zIndex: 90,
+            pointerEvents: "none",
+          }}
+        >
+          <PlayingCard
+            card={dragState.card}
+            isWild={isAnyJoker(dragState.card, wildCard?.rank)}
+            size="md"
+            selected
+          />
+        </div>
+      )}
+
       <OvalTable
         feltTheme="green"
         topSeat={renderOppSeat(players[2], 2, "center")}
@@ -1034,9 +1230,10 @@ export default function RummyGame({ game }) {
               </button>
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-1.5">
-              {/* Deck Row: Golden Wild Joker + Closed + Open + Finish Slot */}
-              <div className="flex items-center justify-center gap-2.5 sm:gap-5">
+            <div className="relative flex flex-col items-center gap-1.5 w-full">
+              {/* EXACT CENTER ORDER: 1. Wild Joker | 2. Deck Bundle | 3. Finish/Declare | 4. Open Pile + ">" Button */}
+              <div className="flex items-center justify-center gap-2 sm:gap-4">
+                {/* 1. Wild Joker */}
                 {wildCard && (
                   <div className="flex flex-col items-center gap-0.5">
                     <span className="text-[8px] font-black text-amber-300 flex items-center gap-0.5">
@@ -1046,6 +1243,7 @@ export default function RummyGame({ game }) {
                   </div>
                 )}
 
+                {/* 2. Closed Deck Bundle */}
                 <div className="flex flex-col items-center gap-0.5">
                   <span className="text-[8px] font-bold text-slate-200">
                     Deck ({stock.length})
@@ -1065,32 +1263,18 @@ export default function RummyGame({ game }) {
                   </div>
                 </div>
 
-                <div className="flex flex-col items-center gap-0.5">
-                  <span className="text-[8px] font-bold text-slate-200">Open</span>
-                  <div
-                    className={
-                      turnIdx === 0 && phase === "DRAW"
-                        ? "ring-2 ring-emerald-400 rounded-md"
-                        : ""
-                    }
-                  >
-                    {topDiscard ? (
-                      <PlayingCard
-                        card={topDiscard}
-                        isWild={isAnyJoker(topDiscard, wildCard?.rank)}
-                        playable={turnIdx === 0 && phase === "DRAW"}
-                        size="sm"
-                        animate="animate-play"
-                        onClick={() => handleUserDraw("discard")}
-                      />
-                    ) : (
-                      <div className="gk-card-sm rounded-md border border-dashed border-white/25" />
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-col items-center gap-0.5">
-                  <span className="text-[8px] font-black text-rose-300">Finish</span>
+                {/* 3. Declare / Finish Slot (Also Accepts Dragged Card!) */}
+                <div
+                  data-drop-finish="true"
+                  className={`flex flex-col items-center gap-0.5 rounded-lg p-0.5 transition ${
+                    dragState?.hoverZone?.type === "finish"
+                      ? "ring-2 ring-emerald-400 bg-emerald-400/20 scale-105"
+                      : ""
+                  }`}
+                >
+                  <span className="text-[8px] font-black text-rose-300">
+                    Finish
+                  </span>
                   {finishCard ? (
                     <PlayingCard
                       card={finishCard}
@@ -1101,19 +1285,123 @@ export default function RummyGame({ game }) {
                   ) : (
                     <button
                       type="button"
-                      onClick={handleStartFinish}
+                      onClick={() => handleStartFinish()}
                       disabled={
                         turnIdx !== 0 ||
                         phase !== "DISCARD" ||
                         selectedIds.length !== 1
                       }
-                      className="gk-card-sm rounded-md border border-dashed border-amber-400/60 bg-black/35 flex flex-col items-center justify-center text-[8px] font-black text-amber-300 disabled:opacity-40"
+                      className="gk-card-sm rounded-md border border-dashed border-amber-400/60 bg-black/35 flex flex-col items-center justify-center text-[8px] font-black text-amber-300 disabled:opacity-45"
                     >
                       FINISH
                     </button>
                   )}
                 </div>
+
+                {/* 4. Open / Discarded Pile (Drag-Drop Discard) + ">" History Button Right Beside It! */}
+                <div className="flex items-end gap-1">
+                  <div
+                    data-drop-discard="true"
+                    className={`flex flex-col items-center gap-0.5 rounded-lg p-0.5 transition ${
+                      dragState?.hoverZone?.type === "discard"
+                        ? "ring-2 ring-amber-400 bg-amber-400/20 scale-105"
+                        : ""
+                    }`}
+                  >
+                    <span className="text-[8px] font-bold text-slate-200">
+                      Open ({discardPile.length})
+                    </span>
+                    <div
+                      className={
+                        turnIdx === 0 && phase === "DRAW"
+                          ? "ring-2 ring-emerald-400 rounded-md"
+                          : ""
+                      }
+                    >
+                      {topDiscard ? (
+                        <PlayingCard
+                          card={topDiscard}
+                          isWild={isAnyJoker(topDiscard, wildCard?.rank)}
+                          playable={turnIdx === 0 && phase === "DRAW"}
+                          size="sm"
+                          animate="animate-play"
+                          onClick={() => handleUserDraw("discard")}
+                        />
+                      ) : (
+                        <div className="gk-card-sm rounded-md border border-dashed border-white/25" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* ">" Button Right Next to Discarded Pile */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.chipClick();
+                      setShowDiscardDrawer((v) => !v);
+                    }}
+                    title="View All Discarded Cards"
+                    className={`h-10 sm:h-12 w-6 rounded-lg border flex flex-col items-center justify-center transition shadow ${
+                      showDiscardDrawer
+                        ? "bg-amber-400 text-slate-950 border-amber-200"
+                        : "bg-black/65 hover:bg-black/85 text-amber-300 border-amber-400/50"
+                    }`}
+                  >
+                    {showDiscardDrawer ? (
+                      <ChevronLeft className="h-4 w-4" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4" />
+                    )}
+                    <span className="text-[7px] font-black leading-none">
+                      {discardPile.length}
+                    </span>
+                  </button>
+                </div>
               </div>
+
+              {/* Scrollable Grouped Discarded Cards Drawer (Opens via ">" Button) */}
+              {showDiscardDrawer && (
+                <div className="w-full max-w-md rounded-xl bg-black/92 border border-amber-400/60 px-2.5 py-1.5 shadow-2xl animate-deal">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[10px] font-black text-amber-300">
+                      Discarded Cards ({discardPile.length}) — Scroll Left/Right
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowDiscardDrawer(false)}
+                      className="text-slate-400 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    {groupedDiscards.map((grp) => (
+                      <div
+                        key={grp.key}
+                        className="shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-white/[0.06] border border-white/10 px-1.5 py-1"
+                      >
+                        <span
+                          className={`text-[9px] font-black leading-none ${
+                            grp.isRed ? "text-rose-400" : "text-slate-200"
+                          }`}
+                        >
+                          {grp.label} ({grp.cards.length})
+                        </span>
+                        <div className="flex items-center -space-x-2">
+                          {grp.cards.map((c, idx) => (
+                            <PlayingCard
+                              key={`${c.id}-${idx}`}
+                              card={c}
+                              isWild={isAnyJoker(c, wildCard?.rank)}
+                              size="xs"
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {isReviewMode && (
                 <div className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-black/88 border border-amber-400 px-3 py-1.5 text-[10px] sm:text-xs animate-deal">
@@ -1193,66 +1481,101 @@ export default function RummyGame({ game }) {
               </div>
             </div>
 
+            {/* Single-Line Draggable & Scrollable Card Groups: PURE -> SEQ -> SET -> PTS */}
             <div className="flex flex-nowrap items-end overflow-x-auto no-scrollbar gap-2 px-1 pt-2 pb-0.5">
-              {evalResult.analyzed.map((grp, gIdx) => (
-                <div
-                  key={gIdx}
-                  className={`shrink-0 flex flex-col items-center gap-0.5 rounded-lg bg-white/[0.04] px-1 py-0.5 border border-white/10 ${
-                    gIdx === 0 ? "ml-auto" : ""
-                  } ${gIdx === evalResult.analyzed.length - 1 ? "mr-auto" : ""}`}
-                >
-                  <div className="flex items-center gap-1">
-                    <span
-                      className={`rounded-full px-1.5 py-[1px] text-[8px] font-black leading-none ${
-                        grp.type === "PURE"
-                          ? "bg-emerald-500 text-slate-950"
+              {evalResult.analyzed.map((grp, gIdx) => {
+                const isGroupHovered =
+                  dragState?.hoverZone?.type === "group" &&
+                  dragState.hoverZone.gIdx === gIdx;
+                return (
+                  <div
+                    key={gIdx}
+                    data-drop-group={gIdx}
+                    className={`shrink-0 flex flex-col items-center gap-0.5 rounded-lg px-1 py-0.5 border transition ${
+                      isGroupHovered
+                        ? "bg-amber-400/20 border-amber-400 ring-1 ring-amber-400"
+                        : "bg-white/[0.04] border-white/10"
+                    } ${gIdx === 0 ? "ml-auto" : ""} ${
+                      gIdx === evalResult.analyzed.length - 1 && !dragState
+                        ? "mr-auto"
+                        : ""
+                    }`}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span
+                        className={`rounded-full px-1.5 py-[1px] text-[8px] font-black leading-none ${
+                          grp.type === "PURE"
+                            ? "bg-emerald-500 text-slate-950"
+                            : grp.type === "SEQ"
+                            ? "bg-sky-400 text-slate-950"
+                            : grp.type === "SET"
+                            ? "bg-violet-400 text-slate-950"
+                            : "bg-black/70 text-rose-300"
+                        }`}
+                      >
+                        {grp.type === "PURE"
+                          ? "PURE ✓"
                           : grp.type === "SEQ"
-                          ? "bg-sky-400 text-slate-950"
+                          ? "SEQ ✓"
                           : grp.type === "SET"
-                          ? "bg-violet-400 text-slate-950"
-                          : "bg-black/70 text-rose-300"
-                      }`}
-                    >
-                      {grp.type === "PURE"
-                        ? "PURE ✓"
-                        : grp.type === "SEQ"
-                        ? "SEQ ✓"
-                        : grp.type === "SET"
-                        ? "SET ✓"
-                        : "PTS"}
-                    </span>
-                    {selectedIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => handleAddToGroup(gIdx)}
-                        className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-1 py-[1px] text-[8px] font-black text-slate-950"
-                      >
-                        <FolderPlus className="h-2.5 w-2.5" />+
-                      </button>
-                    )}
-                  </div>
+                          ? "SET ✓"
+                          : "PTS"}
+                      </span>
+                      {selectedIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleAddToGroup(gIdx)}
+                          className="inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-1 py-[1px] text-[8px] font-black text-slate-950"
+                        >
+                          <FolderPlus className="h-2.5 w-2.5" />+
+                        </button>
+                      )}
+                    </div>
 
-                  <div className="flex items-center">
-                    {grp.cards.map((card, cIdx) => (
-                      <div
-                        key={card.id}
-                        style={{
-                          marginLeft: cIdx === 0 ? 0 : "var(--c-fan-overlap)",
-                        }}
-                      >
-                        <PlayingCard
-                          card={card}
-                          size="md"
-                          isWild={isAnyJoker(card, wildCard?.rank)}
-                          selected={selectedIds.includes(card.id)}
-                          playable
-                          onClick={() => toggleSelect(card.id)}
-                        />
-                      </div>
-                    ))}
+                    <div className="flex items-center">
+                      {grp.cards.map((card, cIdx) => {
+                        const isDraggingThis = dragState?.card?.id === card.id;
+                        return (
+                          <div
+                            key={card.id}
+                            data-drop-card={`${gIdx}:${cIdx}`}
+                            onPointerDown={(e) => handleCardPointerDown(e, card)}
+                            style={{
+                              marginLeft:
+                                cIdx === 0 ? 0 : "var(--c-fan-overlap)",
+                              touchAction: "pan-x",
+                            }}
+                            className={isDraggingThis ? "opacity-25" : ""}
+                          >
+                            <PlayingCard
+                              card={card}
+                              size="md"
+                              isWild={isAnyJoker(card, wildCard?.rank)}
+                              selected={selectedIds.includes(card.id)}
+                              playable
+                              onClick={() => toggleSelect(card.id)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
+                );
+              })}
+
+              {/* Drop Zone to Spin Off a New Group while Dragging */}
+              {dragState && (
+                <div
+                  data-drop-new-group="true"
+                  className={`shrink-0 mr-auto h-[66px] sm:h-[82px] w-14 rounded-lg border-2 border-dashed flex items-center justify-center text-[9px] font-black text-center px-1 transition ${
+                    dragState.hoverZone?.type === "newGroup"
+                      ? "border-emerald-400 bg-emerald-400/20 text-emerald-200"
+                      : "border-white/25 bg-white/5 text-slate-300"
+                  }`}
+                >
+                  + New Group
                 </div>
-              ))}
+              )}
             </div>
 
             <div className="flex items-center justify-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
@@ -1298,7 +1621,7 @@ export default function RummyGame({ game }) {
                     Discard
                   </button>
                   <button
-                    onClick={handleStartFinish}
+                    onClick={() => handleStartFinish()}
                     disabled={
                       turnIdx !== 0 ||
                       phase !== "DISCARD" ||
