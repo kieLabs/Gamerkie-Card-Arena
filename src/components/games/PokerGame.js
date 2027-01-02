@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRightCircle,
+  Award,
   Clock,
   Coins,
   Sparkles,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 import GameShell from "@/components/GameShell";
 import GameSetupModal from "@/components/GameSetupModal";
+import HandRankingModal from "@/components/HandRankingModal";
 import OvalTable, { PlayerSeatBadge } from "@/components/OvalTable";
 import PlayingCard from "@/components/PlayingCard";
 import { pickLiveOpponents } from "@/data/players";
@@ -93,6 +95,7 @@ export default function PokerGame({ game }) {
   const { playerName, deductCoins, recordMatch } = useWallet();
 
   const [setupOpen, setSetupOpen] = useState(true);
+  const [showHandRanks, setShowHandRanks] = useState(false);
   const [activeMode, setActiveMode] = useState(POKER_MODES[0]);
   const [seats, setSeats] = useState([]);
   const [dealerIdx, setDealerIdx] = useState(0);
@@ -562,7 +565,11 @@ export default function PokerGame({ game }) {
           performAction(turnIndex, "FOLD");
         } else if (pf < 38 && toCall > activeMode.bb && roll > 0.35) {
           performAction(turnIndex, "FOLD");
-        } else if (pf >= 76 && actor.chips > toCall + activeMode.bb * 2 && roll > 0.45) {
+        } else if (
+          pf >= 76 &&
+          actor.chips > toCall + activeMode.bb * 2 &&
+          roll > 0.45
+        ) {
           performAction(turnIndex, "RAISE", activeMode.bb * 2);
         } else {
           performAction(turnIndex, "CALL");
@@ -574,14 +581,22 @@ export default function PokerGame({ game }) {
       if (toCall === 0) {
         if (ev.rank >= 2 && actor.chips > activeMode.bb * 2 && roll > 0.35) {
           performAction(turnIndex, "RAISE", Math.min(pot, activeMode.bb * 3));
-        } else if (ev.rank === 1 && roll > 0.72 && actor.chips > activeMode.bb * 2) {
+        } else if (
+          ev.rank === 1 &&
+          roll > 0.72 &&
+          actor.chips > activeMode.bb * 2
+        ) {
           performAction(turnIndex, "RAISE", activeMode.bb * 2);
         } else {
           performAction(turnIndex, "CALL");
         }
       } else if (ev.rank === 0 && toCall > activeMode.bb * 2 && roll > 0.25) {
         performAction(turnIndex, "FOLD");
-      } else if (ev.rank >= 3 && actor.chips > toCall + activeMode.bb * 2 && roll > 0.4) {
+      } else if (
+        ev.rank >= 3 &&
+        actor.chips > toCall + activeMode.bb * 2 &&
+        roll > 0.4
+      ) {
         performAction(turnIndex, "RAISE", Math.min(pot, activeMode.bb * 4));
       } else {
         performAction(turnIndex, "CALL");
@@ -664,6 +679,19 @@ export default function PokerGame({ game }) {
       result={result}
       onPlayAgain={handlePlayAgain}
       onSearchTable={handleSearchTable}
+      headerExtra={
+        <button
+          onClick={() => {
+            soundFX.chipClick();
+            setShowHandRanks(true);
+          }}
+          title="Poker Hand Rankings"
+          className="h-7 px-2 rounded-lg bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/50 text-amber-200 inline-flex items-center gap-1 text-[9px] font-black transition"
+        >
+          <Award className="h-3 w-3 text-amber-300" />
+          <span className="hidden sm:inline">Hand Ranking</span>
+        </button>
+      }
     >
       {setupOpen && (
         <GameSetupModal
@@ -672,6 +700,11 @@ export default function PokerGame({ game }) {
           onStartMatch={handleStartMatch}
         />
       )}
+
+      <HandRankingModal
+        open={showHandRanks}
+        onClose={() => setShowHandRanks(false)}
+      />
 
       <OvalTable
         feltTheme="green"
@@ -746,7 +779,6 @@ export default function PokerGame({ game }) {
         }
         bottomDock={
           userSeat ? (
-            /* 3-Zone Pro Landscape Dock: Profile Left | CENTER CARDS (Green Box!) | Actions Right */
             <div
               className={`rounded-2xl bg-black/72 border px-2.5 py-1.5 grid grid-cols-1 sm:grid-cols-3 items-center gap-1.5 ${
                 street === "SHOWDOWN" && handBanner?.winnerIds?.has("user")
@@ -756,7 +788,6 @@ export default function PokerGame({ game }) {
                   : "border-white/15"
               }`}
             >
-              {/* Zone 1 (Left): Profile, Chips & Live Hand Strength */}
               <div className="flex items-center justify-between sm:justify-start gap-2 text-[10px] sm:text-xs leading-tight">
                 <div>
                   <div className="flex items-center gap-1.5">
@@ -787,7 +818,6 @@ export default function PokerGame({ game }) {
                 </span>
               </div>
 
-              {/* Zone 2 (CENTER): Prominent Player Hole Cards! */}
               <div className="flex items-center justify-center gap-1.5">
                 {(userSeat.hand || []).map((c) => (
                   <PlayingCard
@@ -799,7 +829,6 @@ export default function PokerGame({ game }) {
                 ))}
               </div>
 
-              {/* Zone 3 (Right): Raise Slider + Action Buttons */}
               <div className="flex flex-col items-center sm:items-end gap-1">
                 {isUserTurn && userSeat.chips > userToCall + activeMode.bb && (
                   <div className="flex items-center gap-1.5 text-[10px]">
